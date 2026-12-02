@@ -3,6 +3,27 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../js/results.js', import.meta.url), 'utf8');
+it('uses the historical dealer after seats change',()=>{
+ const {api}=environment();
+ const hand={seats:[{player_id:'a',seat_index:0},{player_id:'b',seat_index:1}],settlement:{dealer_idx:1,rows:[]}};
+ expect(api.handFinancialRows(hand,[{player_id:'a',seat_index:1},{player_id:'b',seat_index:0}]).filter(r=>r.dealer).map(r=>r.player_id)).toEqual(['b']);
+});
+
+it('summarizes closed discard win and cover without a 点炮胡 suffix',()=>{
+  const {api}=environment();
+  const text=api.handOutcome({winner_id:'a',winner_name:'张三',win_ron:true,win_discarder_id:'b',win_type:'点炮胡',
+    han_breakdown:[{name_cn:'门前清'}],settlement:{payment_mode:'cover'}},[{player_id:'a',display_name:'张三'},{player_id:'b',display_name:'李四'}]);
+  expect(text).toContain('门清');expect(text).toContain('包赔');expect(text).not.toContain('点炮胡');
+});
+it.each([['自摸','屁胡自摸'],['摸宝胡','屁胡摸宝'],['通宝胡','屁胡通宝']])('names an unmodified hand for %s',(win_type,expected)=>{
+  const {api}=environment();
+  expect(api.handOutcome({winner_id:'a',win_ron:false,win_type,han_breakdown:[]},[])).toContain(expected);
+});
+it('omits closed and single labels from seven pairs',()=>{
+  const {api}=environment();
+  const text=api.handOutcome({winner_id:'a',win_ron:false,win_type:'通宝胡',han_breakdown:[{name_cn:'小七对'},{name_cn:'门前清'},{name_cn:'单吊'}]},[]);
+  expect(text).toContain('小七对通宝');expect(text).not.toContain('门清');expect(text).not.toContain('单吊');
+});
 
 function environment({ search = '?room=test-room', response, viewer = 'me' } = {}) {
   const nodes = new Map();

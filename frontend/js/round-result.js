@@ -131,6 +131,14 @@
     const scores = message.cumulative_scores ?? state.cumulative_scores ?? {};
     const changes = message.chip_changes ?? {};
     const ledger = message.settlement ?? state.settlement ?? null;
+    if(winner){
+      let patterns=[...new Set(breakdown.map(item=>item.name_cn).filter(name=>['门前清','门清','单吊','对对胡','小七对','豪七对'].includes(name)))];
+      if(patterns.includes('小七对')||patterns.includes('豪七对'))patterns=patterns.filter(name=>!['门前清','门清','单吊'].includes(name));
+      const pattern=patterns.map(name=>name==='门前清'?'门清':name).join('')||'屁胡';
+      const method=ron?'':winType==='通宝胡'?'通宝':winType==='摸宝胡'?'摸宝':winType==='自摸'?'自摸':'';
+      const source=ron?`（${nameOf(discarder,viewer)}点炮${ledger?.payment_mode==='cover'?'，包赔':''}）`:'';
+      outcome=`${winnerName} · ${pattern}${method}${source}`;
+    }
     const multiplier = message.han_total ?? state.han_total ?? 0;
     const explicitWinType = message.win_type ?? state.win_type ?? ledger?.win_type;
     const treasureWin = Boolean(special) || [winType, ledger?.win_type].some(type => ['通宝胡', '摸宝胡'].includes(type));

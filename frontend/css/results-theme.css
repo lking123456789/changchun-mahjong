@@ -58,6 +58,7 @@ h2 { margin:0; font-size:20px; font-weight:500; letter-spacing:2px; }
 .hand-role { display:inline-flex; flex:none; border-radius:3px; padding:2px 5px; font-size:10px; white-space:nowrap; line-height:1.3; }
 .hand-role-winner { color:#795820; background:#e9dcb4; }
 .hand-role-discarder { color:#974b3d; background:#eddbd4; }
+.hand-role-dealer { color:#4b3916; background:#e5c477; border:1px solid #c6a257; }
 .hand-total { font-weight:600; }
 .hand-legacy-side,.hand-legacy-note { color:#78856e; font-size:10px; }
 .hand-legacy-side { display:block; margin-top:4px; }

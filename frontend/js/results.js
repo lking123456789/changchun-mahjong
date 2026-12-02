@@ -94,7 +94,15 @@
     const discarder = seats.find(player => player.player_id === info.discarderId)
       || { player_id: info.discarderId };
     const source = info.ron ? ` · ${info.discarderId ? playerName(discarder, viewer) + '点炮' : '点炮者未记录'}` : '';
-    return `${playerName(winner, viewer)} · ${info.label}${source}`;
+    if (!Array.isArray(hand.han_breakdown)) return `${playerName(winner, viewer)} · ${info.label}${source}`;
+    let patterns=[...new Set(hand.han_breakdown.map(item=>item.name_cn).filter(name=>['门前清','门清','单吊','对对胡','小七对','豪七对'].includes(name)))];
+    if(patterns.includes('小七对')||patterns.includes('豪七对'))patterns=patterns.filter(name=>!['门前清','门清','单吊'].includes(name));
+    const pattern=patterns.map(name=>name==='门前清'?'门清':name).join('')||'屁胡';
+    const type=hand.win_type||hand.settlement?.win_type;
+    const method=info.ron?'':type==='通宝胡'?'通宝':type==='摸宝胡'?'摸宝':info.ron===false?'自摸':'';
+    const cover=hand.settlement?.payment_mode==='cover'?'，包赔':'';
+    const who=info.ron?`（${info.discarderId?playerName(discarder,viewer)+'点炮':'点炮者未记录'}${cover}）`:'';
+    return `${playerName(winner,viewer)} · ${pattern}${method}${who}`;
   }
 
   function handFinancialRows(hand, players = []) {
@@ -106,6 +114,10 @@
       const hu = scoreNumber(entry?.hu_net) ?? (total !== null && side !== null ? total - side : null);
       const egg = scoreNumber(entry?.egg_net), kong = scoreNumber(entry?.kong_net), fourWinds = scoreNumber(entry?.four_winds_net);
       return { ...seat, total, hu, egg, kong, fourWinds, side,
+        dealer: typeof entry?.is_dealer==='boolean' ? entry.is_dealer
+          : hand.dealer_id ? seat.player_id===hand.dealer_id
+          : (Array.isArray(hand.seats)||Array.isArray(hand.settlement?.rows)) && Number.isInteger(hand.settlement?.dealer_idx??hand.dealer_idx)
+            && seat.seat_index===(hand.settlement?.dealer_idx??hand.dealer_idx),
         other: scoreNumber(entry?.other_net),
         incomplete: [hu, egg, kong, fourWinds].some(value => value === null),
         winnerLabel: seat.player_id === hand.winner_id ? info.label : null,
@@ -180,6 +192,7 @@
         const name = element('td', 'hand-player');
         const identity = element('div', 'hand-player-identity');
         identity.append(element('span', 'hand-player-name', playerName(seat)));
+        if (seat.dealer) identity.append(element('span', 'hand-role hand-role-dealer', '庄'));
         if (seat.winnerLabel) identity.append(element('span', 'hand-role hand-role-winner', seat.winnerLabel));
         if (seat.discarder) identity.append(element('span', 'hand-role hand-role-discarder', '点炮'));
         name.append(identity);

@@ -523,6 +523,8 @@ def _winning_detail(gs: GameState) -> dict:
     discarder_idx = gs.win_discarder_idx
     return {
         "treasure": gs.treasure.view_for(gs.phase == 'ended'),
+        "han_breakdown": [dict(item) for item in gs.han_breakdown],
+        "han_total": gs.han_total,
         "win_discarder_idx": discarder_idx,
         "win_discarder_id": gs.players[discarder_idx].id if discarder_idx is not None else None,
         "winner_hand": list(winner.hand) if winner else [],

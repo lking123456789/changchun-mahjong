@@ -156,7 +156,7 @@ describe('round settlement explanation', () => {
   it('identifies winner, discarder, exact net changes and zero rows', () => {
     const { api } = setup(); const { state, msg } = fixture();
     const model = api.buildModel(state, msg, { playerId: 'me' });
-    expect(model.outcome).toBe('friend · 点炮胡 · 我点炮');
+    expect(model.outcome).toBe('friend · 单吊（我点炮）');
     expect(model.rows.map(row => row.change)).toEqual([-10, 10, 0, 0]);
     expect(api.signed(0)).toBe('0'); expect(api.signed(-0)).toBe('0'); expect(api.signed(10)).toBe('+10');
     expect(model.rows[0].discarder).toBe(true);
@@ -179,7 +179,7 @@ describe('round settlement explanation', () => {
     expect(model.handTiles).toHaveLength(5);
     expect(model.handTiles).not.toContain('CIRCLES_5');
     expect(model.separatedTile).toBeNull(); expect(model.baoTile).toBe('CIRCLES_5');
-    expect(model.outcome).toBe('friend · 通宝胡');
+    expect(model.outcome).toBe('friend · 单吊通宝');
   });
 
   it('separates the physically drawn bao tile for mo-bao without using virtual scoring tiles', () => {
@@ -187,7 +187,7 @@ describe('round settlement explanation', () => {
     msg.win_type = '摸宝胡'; msg.win_ron = false;
     const model = api.buildModel(state, msg);
     expect(model.separatedTile).toBe('RED'); expect(model.handTiles).toHaveLength(4);
-    expect(model.outcome).toBe('friend · 摸宝胡');
+    expect(model.outcome).toBe('friend · 单吊摸宝');
   });
 
   it('lets every human confirm, with computer players automatically excluded', () => {
