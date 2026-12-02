@@ -432,7 +432,7 @@ async def _drive_turns(room_id: str) -> None:
                     except ValueError:
                         continue
             if not made_kong:
-                tile = gs.last_drawn_tile if player.declared_ready else _ai.choose_discard(player.hand_without_bonus(), player.melds)
+                tile = gs.last_drawn_tile if player.declared_ready else _ai.choose_discard(player.hand_without_bonus(), player.melds, player.eggs)
                 gs.discard_tile(idx, tile)
         await _broadcast_game_state(room_id)
 

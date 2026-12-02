@@ -57,6 +57,7 @@ class AIPlayer:
         self,
         hand: list[str],
         melds: list[list[str]],
+        eggs=None,
     ) -> str:
         """
         Choose the best tile to discard from the current hand.
@@ -80,6 +81,8 @@ class AIPlayer:
         """
         if not hand:
             raise ValueError("Cannot choose discard from an empty hand.")
+        if eggs is not None:
+            return self.choose_changchun_discard(hand, melds, eggs)
 
         playable = [t for t in hand if not is_flower_tile(t)]
 
@@ -96,6 +99,23 @@ class AIPlayer:
         scored = [(self._discard_score(tile, playable), tile) for tile in playable]
         scored.sort(key=lambda x: (x[0], x[1]))  # deterministic tie-breaking
         return scored[0][1]
+
+    def choose_changchun_discard(self, hand, melds, eggs):
+        from .changchun_rules import waiting_tiles, hand_requirement_progress
+        # Only this player's hand and exposed groups are used, never the wall
+        # or another player's concealed tiles.
+        def rank(discard):
+            remaining=list(hand);remaining.remove(discard)
+            waits=waiting_tiles(remaining,melds,eggs)
+            if waits:
+                counts=Counter(remaining+[t for m in melds for t in m]+[t for e in eggs for t in e['tiles']])
+                outs=sum(max(0,4-counts[t]-(t==discard)) for t in waits)
+                return (1,outs,len(waits),-self._discard_score(discard,hand))
+            progress=hand_requirement_progress(remaining,melds,eggs)
+            missing_suits=len(progress['three_suits']['missing_suits'])
+            penalty=missing_suits*80+(0 if progress['terminals']['met'] else 70)+(0 if progress['pung']['met'] else 50)
+            return (0,-penalty,0,-self._discard_score(discard,hand))
+        return max(sorted(set(hand)),key=rank)
 
     def _discard_score(self, tile: str, hand: list[str]) -> float:
         """
