@@ -1,0 +1,8 @@
+#listening-tiles[hidden] { display:none!important; }
+#listening-tiles { position:fixed; z-index:115; display:flex; align-items:center; gap:3px; padding:0; pointer-events:auto; }
+#listening-tiles > .tile { width:var(--listening-tile-w,28px)!important; min-width:0!important;
+  height:calc(var(--listening-tile-w,28px)*1.4)!important; min-height:0!important; margin:0!important;
+  transform:none!important; cursor:help; border-color:#cba965; }
+#listening-tiles .tile-img { width:100%!important; height:100%!important; }
+#listening-tiles > .tile:focus-visible { outline:2px solid #9de6ee; outline-offset:2px; }
+body.round-result-visible #listening-tiles { visibility:hidden; }

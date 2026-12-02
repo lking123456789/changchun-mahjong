@@ -178,6 +178,8 @@ class TestStartGame:
         room = rm.create_room()
         for i in range(MAX_PLAYERS):
             rm.join_room(room.id, f"human{i}")
+        for pid in room.preparation_required_ids:
+            rm.set_preparation_ready(room.id, pid, True)
         gs = rm.start_game(room.id)
         ai_count = sum(1 for p in gs.players if p.is_ai)
         assert ai_count == 0

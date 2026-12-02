@@ -1,1029 +1,916 @@
-"""
-game_state.py - Mahjong GameState and PlayerState classes.
-
-Manages the complete game state for a 4-player Mahjong game, including:
-  - Wall management (drawing/replacement tiles)
-  - Player hands, melds, and discard piles
-  - Turn and phase tracking
-  - Claim window resolution (win > pung/kong > chow)
-  - Win declaration and scoring
-"""
-
+"""Authoritative three- or four-seat Changchun Mahjong state and validation."""
 from __future__ import annotations
 
-import logging
+from time import monotonic
+from collections import Counter
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Optional
 
-from .tiles import build_deck, shuffle_deck, is_flower_tile, is_suit_tile, get_suit
-from .hand import (
-    is_winning_hand,
-    is_winning_hand_given_melds,
-    can_pung,
-    can_kong,
-    can_chow,
-    calculate_han,
-)
+from .tiles import build_deck, shuffle_deck, is_flower_tile, WIND_TILES, DRAGON_TILES
+from .hand import can_pung, can_kong, can_chow
+from .changchun import Treasure, FirstEggOpportunity, wall_finished
+from .changchun_rules import PLAYABLE_TILES, score_hand, waiting_tiles, egg_options, can_supplement, violates_chow_single_rule, hand_requirement_progress
 
-logger = logging.getLogger(__name__)
-
-# Number of players in a standard Mahjong game
-NUM_PLAYERS = 4
-
-# Initial tile counts
+MIN_HAN = 1
 DEALER_INITIAL_TILES = 14
 NON_DEALER_INITIAL_TILES = 13
-
-MIN_HAN = 1  # Minimum fan required to declare a winning hand.
-# Standard HK tournament rules use 3, but most casual/home games use 1
-# (any structurally valid hand may win). Set to 3 to enforce the strict rule.
+PLAYER_CONTROL_FIELDS = ('skip_chow', 'skip_pung', 'skip_kong', 'auto_play')
 
 
 @dataclass
 class PlayerState:
-    """Represents the state of a single player."""
-
     id: str
     hand: list[str] = field(default_factory=list)
-    melds: list[list[str]] = field(default_factory=list)  # claimed/declared melds
-    flowers: list[str] = field(default_factory=list)      # collected bonus tiles
+    melds: list[list[str]] = field(default_factory=list)
+    flowers: list[str] = field(default_factory=list)
     score: int = 0
     is_ai: bool = False
-    claims_pending: bool = False  # True while player is in the claim window
+    claims_pending: bool = False
+    declared_ready: bool = False
+    eggs: list[dict] = field(default_factory=list)
+    concealed_kongs: set[int] = field(default_factory=set)
+    egg_opportunity: FirstEggOpportunity = field(default_factory=FirstEggOpportunity)
+    meld_sources: list[Optional[dict]] = field(default_factory=list)
+    ready_discard_index: Optional[int] = None
+    ready_discard_pending: bool = False
+    skip_chow: bool = False
+    skip_pung: bool = False
+    skip_kong: bool = False
+    auto_play: bool = False
+    # Private declaration-time wait kinds; later visible counts may reach zero.
+    declared_waits: Optional[tuple[str, ...]] = None
 
-    def hand_without_bonus(self) -> list[str]:
-        """Return hand tiles excluding flower/season bonus tiles."""
-        return [t for t in self.hand if not is_flower_tile(t)]
+    @property
+    def automated(self):
+        return self.is_ai or self.auto_play
 
-    def full_tile_count(self) -> int:
-        """Total tiles in hand (including bonus tiles not yet collected)."""
+    def controls(self):
+        return {name: getattr(self, name) for name in PLAYER_CONTROL_FIELDS}
+
+    def hand_without_bonus(self):
+        return [tile for tile in self.hand if not is_flower_tile(tile)]
+
+    def full_tile_count(self):
         return len(self.hand)
 
-    def effective_tile_count(self) -> int:
-        """Hand tile count excluding bonus tiles."""
+    def effective_tile_count(self):
         return len(self.hand_without_bonus())
 
 
 class GameState:
-    """
-    Manages the full state of an in-progress Mahjong game.
-
-    Game phases:
-      "drawing"   - Current player's turn to draw a tile.
-      "discarding"- Current player has drawn and must discard.
-      "claiming"  - A tile was discarded; other players may claim it.
-      "ended"     - The game has finished (win or draw).
-
-    Claim priority (highest to lowest):
-      1. Win (ron/hu)
-      2. Pung or Kong
-      3. Chow (only from the left player, i.e., previous turn player)
-
-    After a claim, the claiming player starts their turn and must discard.
-    A kong gives the player a replacement tile from the back of the wall.
-    """
-
-    def __init__(self, room_id: str, player_ids: list[str], dealer_idx: int = 0, round_wind_idx: int = 0) -> None:
-        if len(player_ids) != NUM_PLAYERS:
-            raise ValueError(f"Mahjong requires exactly {NUM_PLAYERS} players.")
-
-        self.room_id: str = room_id
-        self.players: list[PlayerState] = [
-            PlayerState(id=pid) for pid in player_ids
-        ]
-
-        # The wall; dealt from the front, kong replacements from the back.
-        wall = build_deck()
-        self.wall: list[str] = shuffle_deck(wall)
-
-        # Per-player discard piles (index matches player index)
-        self.discards: list[list[str]] = [[] for _ in range(NUM_PLAYERS)]
-
-        # Turn management
-        self.current_turn: int = 0           # Index of the player whose turn it is
-        self.last_discard: Optional[str] = None
-        self.last_discard_player: Optional[int] = None
-
-        # Phase tracking
-        self.phase: str = "drawing"
-
-        # Claim window tracking: set of player indices who still need to respond
-        self._pending_claims: set[int] = set()
-
-        # Tracks players who have explicitly skipped in the current claim window
-        self._skipped_claims: set[int] = set()
-
-        # Highest claim submitted during the current window
-        # Format: {"player_idx": int, "type": "win"|"pung"|"kong"|"chow", "tiles": list[str]}
-        self._best_claim: Optional[dict] = None
-
-        # Dealer seat index for this hand (rotates across rounds via Room.dealer_idx)
-        self.dealer_idx: int = dealer_idx
-
-        # Most recently drawn tile (set by draw_tile() and kong replacement draws).
-        # Included in action_required so the frontend can pre-select it.
-        self.last_drawn_tile: Optional[str] = None
-
-        self.round_wind_idx: int = round_wind_idx  # 0=East, 1=South, 2=West, 3=North
-
-        # True when the last tile drawn came from the back of the wall (kong replacement).
-        # Enables the 嶺上開花 bonus when winning by self-draw on that tile.
-        self.lingshang_pending: bool = False
-
-        # Game result
-        self.winner: Optional[str] = None  # player id of the winner
-        self.winning_tile: Optional[str] = None  # the specific tile that completed the hand
-        self.win_ron: Optional[bool] = None  # True = discard win, False = self-draw
-        self.win_discarder_idx: Optional[int] = None  # index of the discarder for ron wins
-        self.han_breakdown: list[dict] = []   # [{'name_cn','name_en','fan'}, ...]
-        self.han_total: int = 0
-
-        # Rob-the-kong (搶杠) state: set while an extend-pung window is open.
-        # Only "win" claims are valid during this window.
-        self._is_rob_kong_window: bool = False
-        self._rob_kong_tile: Optional[str] = None       # the tile being extended
-        self._rob_kong_player_idx: Optional[int] = None # the konger
-
-        # Accumulated chip transfers from kong declarations during the hand.
-        # Applied at game end alongside the win payment.
-        # Keys are player_id strings; values are net chip deltas (can be negative).
-        self.kong_chip_transfers: dict[str, int] = {}
-
-        logger.info("GameState created: room=%s players=%s", room_id, player_ids)
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-
-    def _draw_from_front(self) -> Optional[str]:
-        """Draw a tile from the front of the wall. Returns None if wall is empty."""
-        if not self.wall:
-            return None
-        return self.wall.pop(0)
-
-    def _draw_from_back(self) -> Optional[str]:
-        """Draw a replacement tile from the back of the wall (for kongs)."""
-        if not self.wall:
-            return None
-        return self.wall.pop(-1)
-
-    def _collect_bonus_tiles(self, player_idx: int) -> list[str]:
-        """
-        Move any flower/season tiles from the player's hand to their flowers list.
-        Each bonus tile collected is replaced by drawing from the back of the wall.
-
-        Returns:
-            List of bonus tiles that were collected.
-        """
-        collected: list[str] = []
-        player = self.players[player_idx]
-        # Keep replacing until no more bonus tiles remain
-        while True:
-            bonus = [t for t in player.hand if is_flower_tile(t)]
-            if not bonus:
-                break
-            for tile in bonus:
-                player.hand.remove(tile)
-                player.flowers.append(tile)
-                collected.append(tile)
-                replacement = self._draw_from_back()
-                if replacement is not None:
-                    player.hand.append(replacement)
-                else:
-                    logger.warning("Wall exhausted while replacing bonus tile.")
-        return collected
-
-    def _claim_priority(self, claim_type: str) -> int:
-        """Return numeric priority for a claim type (higher = more priority)."""
-        return {"win": 3, "kong": 2, "pung": 2, "chow": 1}.get(claim_type, 0)
-
-    def _seat_distance(self, claimer_idx: int) -> int:
-        """Clockwise distance from the discarder to claimer_idx (1–3).
-
-        Used to break ties when two players submit the same-priority claim
-        (e.g. pung vs pung, kong vs kong). The player closest clockwise to
-        the discarder has priority (distance 1 beats distance 2 or 3).
-        """
-        n = len(self.players)
-        return (claimer_idx - self.last_discard_player) % n
-
-    def _resolve_claims(self) -> None:
-        """
-        Resolve the current claim window once all responses are in.
-
-        Priority: win > pung/kong > chow.
-        If multiple players win simultaneously, the one with the highest
-        priority seat (left of discarder, clockwise) wins.
-        If no claim is accepted, resume normal play (next player draws).
-        """
-        if self._best_claim is None:
-            if self._is_rob_kong_window:
-                # Nobody robbed the extend-pung kong — complete it now.
-                self._complete_extend_kong()
-                return
-            # Normal: advance to the next player's draw turn
-            self._advance_turn()
-            return
-
-        claim = self._best_claim
-        claimer_idx: int = claim["player_idx"]
-        claim_type: str = claim["type"]
-        claim_tiles: list[str] = claim.get("tiles", [])
-
-        discard_tile = self.last_discard
-        discarder_idx = self.last_discard_player
-
-        # Remove tile from discarder's discard pile
-        if discard_tile and discarder_idx is not None:
-            try:
-                self.discards[discarder_idx].remove(discard_tile)
-            except ValueError:
-                pass  # Already removed or inconsistency
-
-        claimer = self.players[claimer_idx]
-
-        if claim_type == "win":
-            if self._is_rob_kong_window:
-                # Robbing the kong (搶杠胡): revert the konger's extended meld back to
-                # a 3-tile pung before processing the win.
-                konger_idx = self._rob_kong_player_idx
-                if konger_idx is not None:
-                    konger = self.players[konger_idx]
-                    for meld in konger.melds:
-                        if len(meld) == 4 and meld[0] == discard_tile:
-                            meld.pop()  # 4-tile kong → 3-tile pung
-                            break
-                self._is_rob_kong_window = False
-                self._rob_kong_tile = None
-                self._rob_kong_player_idx = None
-
-            # Add the claimed tile to the winner's hand, then finalize
-            claimer.hand.append(discard_tile)
-            _pre_han = calculate_han(
-                claimer.hand_without_bonus(), claimer.melds, claimer.flowers, ron=True
-            )
-            if _pre_han['total'] < MIN_HAN:
-                # Insufficient fan — reject the win, advance to next turn
-                claimer.hand.remove(discard_tile)
-                logger.warning(
-                    "Ron win claim by player %d rejected: %d fan < MIN_HAN %d",
-                    claimer_idx, _pre_han['total'], MIN_HAN
-                )
-                self._advance_turn()
-                return
-            self._finalize_win(claimer_idx, discard_tile, ron=True)
-            # player.score is set inside _finalize_win (= han_total)
-
-        elif claim_type in ("pung", "kong"):
-            # Form the meld
-            claimer.hand.append(discard_tile)
-            if claim_type == "pung":
-                meld = [discard_tile, discard_tile, discard_tile]
-            else:
-                meld = [discard_tile, discard_tile, discard_tile, discard_tile]
-            # Remove meld tiles from hand
-            for t in meld:
-                claimer.hand.remove(t)
-            claimer.melds.append(meld)
-
-            if claim_type == "kong":
-                # Record kong chip payment before drawing
-                self.record_kong_payment(claimer_idx)
-                # Draw replacement tile from back of wall
-                replacement = self._draw_from_back()
-                if replacement is not None:
-                    claimer.hand.append(replacement)
-                    self._collect_bonus_tiles(claimer_idx)
-                    # replacement may itself be a flower; use hand[-1] to get
-                    # the actual non-bonus tile that ended up in hand.
-                    self.last_drawn_tile = claimer.hand[-1] if claimer.hand else replacement
-                    self.lingshang_pending = True
-                else:
-                    # Wall exhausted — game is a draw
-                    self.phase = "ended"
-                    return
-
-            self.current_turn = claimer_idx
-            self.last_discard = None
-            self.last_discard_player = None
-            self.phase = "discarding"
-
-        elif claim_type == "chow":
-            # claim_tiles contains the two tiles from hand that form the chow
-            # with the discarded tile
-            claimer.hand.append(discard_tile)
-            chow_meld = sorted(claim_tiles + [discard_tile],
-                               key=lambda t: (get_suit(t) or "", t))
-            for t in chow_meld:
-                claimer.hand.remove(t)
-            claimer.melds.append(chow_meld)
-
-            self.current_turn = claimer_idx
-            self.last_discard = None
-            self.last_discard_player = None
-            self.phase = "discarding"
-
-        self._best_claim = None
-        self._pending_claims.clear()
-        self._skipped_claims.clear()
-
-    def _advance_turn(self) -> None:
-        """Move to the next player's drawing turn."""
-        self.current_turn = (self.current_turn + 1) % NUM_PLAYERS
+    def __init__(self, room_id, player_ids, dealer_idx=0, round_wind_idx=0):
+        if (len(player_ids) not in (3, 4) or type(dealer_idx) is not int
+                or dealer_idx not in range(len(player_ids))):
+            raise ValueError('Mahjong requires three or four seats and a valid dealer.')
+        self.room_id = room_id
+        self.players = [PlayerState(pid) for pid in player_ids]
+        # Flowers are not part of this Changchun ruleset.
+        self.wall = shuffle_deck([t for t in build_deck() if not is_flower_tile(t)])
+        self.treasure = Treasure()
+        self.discards = [[] for _ in self.players]
+        self.dealer_idx = dealer_idx
+        self.round_wind_idx = round_wind_idx
+        self.current_turn = dealer_idx
+        self.phase = 'drawing'
         self.last_discard = None
         self.last_discard_player = None
-        self.phase = "drawing"
+        self.last_drawn_tile = None
+        self.lingshang_pending = False
+        self._pending_claims = set()
+        self._skipped_claims = set()
         self._best_claim = None
-        self._pending_claims.clear()
-        self._skipped_claims.clear()
-
-    def _complete_extend_kong(self) -> None:
-        """
-        Finalise an extend-pung (加杠) kong after no one robbed it.
-
-        The meld has already been extended from 3→4 tiles in claim_kong().
-        Here we record the kong payment, draw the replacement tile, and
-        return the konger to the discarding phase.
-        """
-        konger_idx = self._rob_kong_player_idx
-        assert konger_idx is not None
-
-        # Clear rob-kong state first
         self._is_rob_kong_window = False
         self._rob_kong_tile = None
         self._rob_kong_player_idx = None
-        self._best_claim = None
-        self._pending_claims.clear()
-        self._skipped_claims.clear()
+        self._pending_extension = None
+        self.claim_generation = 0
+        self.claim_opened_at = monotonic()
+        self.winner = None
+        self.winning_tile = None
+        self.win_ron = None
+        self.win_discarder_idx = None
+        self.win_type = None
+        self.han_breakdown = []
+        self.han_total = 0
+        self.kong_chip_transfers = {}
+        self.payment_events = []
+        self.first_discards = []
+        self.four_winds_paid = False
+        self.final_round = False
+        self.scoring_hand = None
+        self.pending_bao_win = None
+        self._discard_waits_cache = {}
 
-        # Record chip payment (each other player pays 1 chip)
-        self.record_kong_payment(konger_idx)
+    @property
+    def player_count(self):
+        return len(self.players)
 
-        # Draw replacement tile from back of wall
-        replacement = self._draw_from_back()
-        if replacement is not None:
-            self.players[konger_idx].hand.append(replacement)
-            self._collect_bonus_tiles(konger_idx)
-            # replacement may itself be a bonus tile; use hand[-1] after collection
-            hand = self.players[konger_idx].hand
-            self.last_drawn_tile = hand[-1] if hand else replacement
-            self.lingshang_pending = True
-        else:
-            self.phase = "ended"
-            return
+    def _player(self, idx):
+        if type(idx) is not int or idx not in range(self.player_count):
+            raise ValueError('Invalid player seat')
+        return self.players[idx]
 
-        self.current_turn = konger_idx
-        self.last_discard = None
-        self.last_discard_player = None
-        self.phase = "discarding"
+    def remaining_tiles(self):
+        return len(self.wall) + len(self.treasure.revealed_tiles)
 
-    def _finalize_win(self, player_idx: int, winning_tile: str, ron: bool = False) -> None:
-        """Mark the game as ended with the given player as winner."""
-        self.winner = self.players[player_idx].id
-        self.winning_tile = winning_tile
-        self.win_ron = ron
-        self.win_discarder_idx = self.last_discard_player if ron else None
-        self.phase = "ended"
-        logger.info(
-            "Player %s wins! Room=%s tile=%s ron=%s",
-            self.winner, self.room_id, winning_tile, ron
-        )
-        # Calculate Han breakdown
-        player = self.players[player_idx]
-        concealed = player.hand_without_bonus()
-        result = calculate_han(
-            concealed, player.melds, player.flowers, ron,
-            player_seat=player_idx,
-            round_wind_idx=self.round_wind_idx,
-            ling_shang=self.lingshang_pending and not ron,
-        )
-        self.lingshang_pending = False  # consumed
-        self.han_breakdown = result['breakdown']
-        self.han_total = result['total']
-        # Store han total as the round score for display (replaces old _calculate_score)
-        player.score = self.han_total
+    def _draw_from_front(self):
+        if not self.wall or wall_finished(self.wall, self.treasure.revealed_tiles):
+            return None
+        return self.wall.pop(0)
 
-    def record_kong_payment(self, konger_idx: int) -> None:
-        """
-        Record an immediate kong payment: each of the other 3 players pays 1 chip
-        to the konger.  Accumulated in kong_chip_transfers; applied at hand end.
-        """
-        konger_id = self.players[konger_idx].id
-        self.kong_chip_transfers[konger_id] = (
-            self.kong_chip_transfers.get(konger_id, 0) + 3
-        )
-        for i, p in enumerate(self.players):
-            if i != konger_idx:
-                self.kong_chip_transfers[p.id] = (
-                    self.kong_chip_transfers.get(p.id, 0) - 1
-                )
+    def _draw_from_back(self):
+        if not self.wall or wall_finished(self.wall, self.treasure.revealed_tiles):
+            return None
+        return self.wall.pop()
 
-    def _open_claim_window(self) -> None:
-        """Open a claim window for all players except the discarder."""
-        discarder = self.last_discard_player
-        self._pending_claims = {
-            i for i in range(NUM_PLAYERS) if i != discarder
-        }
-        self._skipped_claims.clear()
-        self._best_claim = None
-        self.phase = "claiming"
+    def _collect_bonus_tiles(self, idx):
+        # Compatibility entry point; the playable deck has no flowers.
+        return []
 
-    def _check_claim_window_closed(self) -> None:
-        """
-        Check if all non-discard players have responded (claimed or skipped).
-        If so, resolve the claim.
-        """
-        responded = self._skipped_claims | (
-            {self._best_claim["player_idx"]} if self._best_claim else set()
-        )
-        if self._pending_claims.issubset(responded):
-            self._resolve_claims()
-
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
-
-    def deal_initial_tiles(self) -> None:
-        """
-        Deal the initial tiles:
-          - Dealer (self.dealer_idx) receives 14 tiles.
-          - Other players receive 13 tiles each.
-
-        After dealing, bonus tiles are auto-collected for all players.
-        """
-        for player_idx in range(NUM_PLAYERS):
-            count = DEALER_INITIAL_TILES if player_idx == self.dealer_idx else NON_DEALER_INITIAL_TILES
+    def deal_initial_tiles(self):
+        for idx, player in enumerate(self.players):
+            count = 14 if idx == self.dealer_idx else 13
             for _ in range(count):
-                tile = self._draw_from_front()
-                if tile is not None:
-                    self.players[player_idx].hand.append(tile)
-
-        # Auto-collect bonus tiles for all players
-        for player_idx in range(NUM_PLAYERS):
-            self._collect_bonus_tiles(player_idx)
-
-        # Dealer starts by discarding (they already have 14 tiles)
+                player.hand.append(self.wall.pop(0))
         self.current_turn = self.dealer_idx
-        self.phase = "discarding"
-        logger.info("Initial tiles dealt. Room=%s dealer=%d", self.room_id, self.dealer_idx)
+        self.phase = 'discarding'
+        self.last_drawn_tile = self.players[self.dealer_idx].hand[-1]
+        self.players[self.dealer_idx].egg_opportunity.drawn()
 
-    def draw_tile(self, player_idx: int) -> Optional[str]:
+    def _score(self, idx, tiles, winning_tile):
+        p = self.players[idx]
+        return score_hand(tiles, p.melds, p.eggs, p.concealed_kongs, winning_tile)
+
+    def _waits(self, idx, hand=None):
+        p = self.players[idx]
+        return waiting_tiles(p.hand if hand is None else hand, p.melds, p.eggs)
+
+    def discard_waits(self, idx):
+        """Legal completing kinds after discarding one copy, without changing play.
+
+        Results deliberately retain exhausted kinds. Their remaining upper bound
+        is a separate, recipient-visible fact, not a rule for whether a hand waits.
         """
-        Draw a tile from the wall for the given player.
+        p = self._player(idx)
+        if (self.phase != 'discarding' or idx != self.current_turn
+                or self.final_round or p.auto_play):
+            return {}
+        if len(p.hand) != 14 - 3 * (len(p.melds) + len(p.eggs)):
+            return {}
+        candidates = ([self.last_drawn_tile] if p.declared_ready else sorted(set(p.hand)))
+        candidates = [tile for tile in candidates if tile in p.hand]
+        # Only one cached hand per player. Neither wall nor opponents' private
+        # data can affect the preview; repeated recipient/turn broadcasts reuse it.
+        key = (tuple(sorted(p.hand)), tuple(tuple(meld) for meld in p.melds),
+               tuple((egg['kind'], tuple(egg['tiles'])) for egg in p.eggs), tuple(candidates))
+        cached = self._discard_waits_cache.get(idx)
+        if cached is None or cached[0] != key:
+            result = {}
+            for tile in candidates:
+                after = list(p.hand)
+                after.remove(tile)
+                waits = self._waits(idx, after)
+                if waits:
+                    result[tile] = tuple(waits)
+            self._discard_waits_cache[idx] = (key, result)
+        return {tile: list(waits) for tile, waits in self._discard_waits_cache[idx][1].items()}
 
-        Can only be done during the "drawing" phase by the current turn player.
+    def possible_remaining_counts(self, idx):
+        """Upper bounds from this player's known physical tiles, never the wall.
 
-        Args:
-            player_idx: Index of the player drawing.
-
-        Returns:
-            The drawn tile string, or None if the wall is empty (draw game).
-
-        Raises:
-            ValueError: If it is not the player's turn or wrong phase.
+        Before/after a hypothetical discard the same physical tile stays known,
+        so counting the current whole hand avoids subtracting the discard twice.
         """
-        if self.phase != "drawing":
-            raise ValueError(f"Cannot draw in phase '{self.phase}'.")
-        if player_idx != self.current_turn:
-            raise ValueError(f"It is not player {player_idx}'s turn.")
+        self._player(idx)
+        known = Counter()
+        for index, player in enumerate(self.players):
+            if index == idx or (self.phase == 'ended' and player.id == self.winner):
+                known.update(player.hand)
+            for meld_index, meld in enumerate(player.melds):
+                if index == idx or self.phase == 'ended' or meld_index not in player.concealed_kongs:
+                    known.update(meld)
+            for egg in player.eggs:
+                known.update(egg['tiles'])
+        for pile in self.discards:
+            known.update(pile)
+        # A supplement/added-kong offer is already public but has temporarily
+        # left its owner's hand without yet entering a fixed group or river.
+        if self.phase == 'claiming' and self._pending_extension:
+            known.update([self._pending_extension['tile']])
+        visible_treasure = self.treasure.view_for(self.players[idx].declared_ready or self.phase == 'ended')
+        known.update(visible_treasure['expired_tiles'])
+        if visible_treasure['active_tile'] is not None:
+            known.update([visible_treasure['active_tile']])
+        return {tile: max(0, min(4, 4 - known[tile])) for tile in PLAYABLE_TILES}
 
+    def hand_requirements(self, idx):
+        """Private, informational progress; it grants no gameplay action."""
+        player = self._player(idx)
+        progress = hand_requirement_progress(player.hand, player.melds, player.eggs)
+        if self.phase == 'ended' and self.winner == player.id:
+            status, label, explanation = 'winning', '已胡牌', '本局已按合法胡牌结算。'
+        elif self.phase != 'ended' and 'win' in self.get_available_actions(idx):
+            status, label, explanation = 'winning', '可胡牌', '当前有合法胡牌机会；以胡牌按钮及实际规则判定为准。'
+        elif player.declared_ready:
+            status, label, explanation = 'declared', '已报听', '已宣布报听，手牌锁定；杠牌须保留原有合法等张。'
+        elif self._waits(idx):
+            status, label, explanation = 'listening', '已听牌', '手牌已形成合法听牌；轮到自己摸牌前可选择报听，普通胡牌不强制报听。'
+        elif self.discard_waits(idx):
+            status, label, explanation = 'can_listen', '可听牌', '有合法弃牌可以形成听牌，可悬停手牌查看；当前尚未报听。'
+        elif self.phase == 'ended':
+            status, label, explanation = 'not_ready', '已结束', '本局已结束，不根据新规则重算历史胡牌结果。'
+        else:
+            status, label, explanation = 'not_ready', '未听牌', '尚未形成合法听牌；三项资格满足后，仍需完成合法牌型。'
+        return {'listening': {'met': status != 'not_ready', 'state': status,
+                              'label': label, 'description': explanation}, **progress}
+
+    def egg_options(self, idx):
+        p = self._player(idx)
+        if p.declared_ready or self.final_round or not p.egg_opportunity.can_lay(self.phase, idx == self.current_turn):
+            return []
+        if (len(p.melds) + len(p.eggs) >= 4
+                or violates_chow_single_rule(p.melds, p.eggs, added_sets=1)):
+            return []
+        laid_kinds = {egg['kind'] for egg in p.eggs}
+        return [option for option in egg_options(p.hand) if option['kind'] not in laid_kinds]
+
+    def finish_eggs(self, idx):
+        p = self._player(idx)
+        if not p.egg_opportunity.can_lay(self.phase, idx == self.current_turn):
+            raise ValueError('Not in your first egg opportunity')
+        p.egg_opportunity.finish()
+
+    def lay_egg(self, idx, kind, tiles):
+        if not isinstance(tiles, list) or len(tiles) != 3 or not all(isinstance(t, str) for t in tiles):
+            raise ValueError('Choose exactly three tiles')
+        choice = next((o for o in self.egg_options(idx) if o['kind'] == kind and Counter(o['tiles']) == Counter(tiles)), None)
+        if choice is None:
+            raise ValueError('Invalid egg or expired first-turn opportunity')
+        p = self.players[idx]
+        for tile in tiles:
+            p.hand.remove(tile)
+        p.eggs.append({'kind': kind, 'tiles': list(tiles)})
+        self._pay_all(idx, 1, '下蛋')
+        self._refresh_treasure()
+
+    def can_declare_ready(self, idx):
+        """A ready choice belongs to the player's ordinary pre-draw turn."""
+        player = self._player(idx)
+        if self.phase != 'drawing' or idx != self.current_turn or player.declared_ready:
+            return False
+        if not self.wall or wall_finished(self.wall, self.treasure.revealed_tiles):
+            return False
+        if self.egg_options(idx):
+            return False
+        # A winning draw may supply the missing terminal, but it cannot grant
+        # pre-draw access to the treasure. Existing legal eggs qualify as usual.
+        if not hand_requirement_progress(player.hand, player.melds, player.eggs)['terminals']['met']:
+            return False
+        return bool(self._waits(idx))
+
+    def ready_discards(self, idx):
+        """Compatibility field: ready declarations no longer select a discard."""
+        self._player(idx)
+        return []
+
+    def listening_waits(self, idx):
+        """Show this player's announced waits, never another player's hidden hand.
+
+        The declaration snapshot survives replacement draws and supplements. In
+        particular, a physically exhausted wait remains visible with a zero
+        possible-remaining count instead of silently changing the announced set.
+        """
+        player = self._player(idx)
+        if not player.declared_ready:
+            return []
+        if player.declared_waits is not None:
+            return list(player.declared_waits)
+        # Compatibility for old/manual states that set declared_ready directly.
+        # Reconstruct only an identifiable thirteen-effective-tile base.
+        hand = list(player.hand)
+        base_count = 13 - 3 * (len(player.melds) + len(player.eggs))
+        if len(hand) == base_count + 1:
+            drawn = None
+            if self.phase == 'ended' and self.winner == player.id and self.winning_tile in hand:
+                drawn = self.winning_tile
+            elif idx == self.current_turn and self.last_drawn_tile in hand:
+                drawn = self.last_drawn_tile
+            elif self.final_round and hand:
+                # The last cycle retains each appended draw without discarding.
+                drawn = hand[-1]
+            if drawn is None:
+                return []
+            hand.remove(drawn)
+        return self._waits(idx, hand) if len(hand) == base_count else []
+
+    def declare_ready(self, idx):
+        if not self.can_declare_ready(idx):
+            raise ValueError('只能在自己的摸牌前、手牌已听牌时宣布报听')
+        player = self.players[idx]
+        player.declared_waits = tuple(self._waits(idx))
+        player.declared_ready = True
+        player.ready_discard_pending = True
+        if self.treasure.tile is None:
+            self.treasure.reveal(self.wall)
+        self._refresh_treasure()
+        # No tile is drawn or discarded until the treasure win check finishes.
+        self._try_tongbao(idx)
+
+    def _refresh_treasure(self):
+        public_melds = []
+        for p in self.players:
+            public_melds.extend(m for i, m in enumerate(p.melds) if i not in p.concealed_kongs)
+            public_melds.extend(e['tiles'] for e in p.eggs)
+        self.treasure.refresh_if_exhausted(self.wall, self.discards, public_melds)
+
+    def _try_tongbao(self, idx):
+        p = self.players[idx]
+        if self.phase != 'drawing' or idx != self.current_turn:
+            return False
+        if p.declared_ready and self.treasure.tile in self._waits(idx):
+            tile = self.treasure.tile
+            self._queue_bao_win(idx, tile, 8, p.hand + [tile], '通宝胡')
+            return True
+        return False
+
+    def _queue_bao_win(self, idx, tile, multiplier, scoring_hand, win_type, score=None):
+        """Freeze an established bao win until the acting player confirms it."""
+        score = score or self._score(idx, scoring_hand, tile)
+        if not score:
+            raise ValueError('Invalid bao winning hand')
+        self.pending_bao_win = {
+            'player_idx': idx, 'winning_tile': tile, 'bao_multiplier': multiplier,
+            'scoring_hand': list(scoring_hand), 'win_type': win_type,
+            'score': deepcopy(score), 'require_confirmation': not self.players[idx].automated,
+        }
+        self.phase = 'winning'
+
+    def pending_bao_win_for(self, idx):
+        pending = self.pending_bao_win
+        if self.phase != 'winning' or not pending or pending['player_idx'] != idx:
+            return None
+        return {'win_type': pending['win_type'], 'winning_tile': pending['winning_tile'],
+                'bao_multiplier': pending['bao_multiplier'],
+                'han_total': pending['score']['total'] * pending['bao_multiplier']}
+
+    def draw_tile(self, idx):
+        self._player(idx)
+        if self.phase != 'drawing' or idx != self.current_turn:
+            raise ValueError('Not your draw turn')
+        if self.egg_options(idx):
+            raise ValueError('Finish your pre-draw egg choice first')
+        if wall_finished(self.wall, self.treasure.revealed_tiles):
+            self.phase = 'ended'
+            return None
+        self._refresh_treasure()
+        if self._try_tongbao(idx):
+            return None
+        self.final_round = self.final_round or self.remaining_tiles() <= 12 + self.player_count
         tile = self._draw_from_front()
         if tile is None:
-            # Wall is exhausted — draw game
-            self.phase = "ended"
-            logger.info("Wall exhausted — draw game. Room=%s", self.room_id)
+            self.phase = 'ended'
             return None
-
-        player = self.players[player_idx]
-        player.hand.append(tile)
-        self._collect_bonus_tiles(player_idx)
-        self.phase = "discarding"
-        # If the drawn tile was a bonus tile (花/季), _collect_bonus_tiles replaced it.
-        # last_drawn_tile must point to the actual non-bonus tile now in hand.
-        self.last_drawn_tile = player.hand[-1] if player.hand else tile
-
-        # Check for self-drawn win
-        # (Caller must explicitly call declare_win to confirm)
+        self.players[idx].hand.append(tile)
+        self.players[idx].egg_opportunity.drawn()
+        self.last_drawn_tile = tile
+        self.lingshang_pending = False
+        self.phase = 'discarding'
+        self._after_draw(idx)
         return tile
 
-    def discard_tile(self, player_idx: int, tile: str) -> None:
-        """
-        Discard a tile from the player's hand.
+    def _after_draw(self, idx):
+        p = self.players[idx]
+        if p.declared_ready and self.last_drawn_tile == self.treasure.tile:
+            hand = list(p.hand)
+            hand.remove(self.last_drawn_tile)
+            waits = self._waits(idx, hand)
+            scores = [(self._score(idx, hand + [t], t), t) for t in waits]
+            scores = [(s, t) for s, t in scores if s]
+            if scores:
+                score, tile = max(scores, key=lambda item: item[0]['total'])
+                self._queue_bao_win(idx, self.last_drawn_tile, 4, hand + [tile], '摸宝胡', score)
+                return
+        if self.final_round or self.remaining_tiles() <= 12:
+            score = self._score(idx, p.hand, self.last_drawn_tile)
+            if score:
+                self._finalize_win(idx, self.last_drawn_tile, False)
+            elif self.remaining_tiles() <= 12:
+                self.phase = 'ended'
+            else:
+                # Final-cycle draws stay in each hand; no discard/claim window.
+                self._advance_turn()
 
-        Can only be done during the "discarding" phase by the current turn player.
+    def _replacement(self, idx):
+        self.final_round = self.final_round or self.remaining_tiles() <= 12 + self.player_count
+        tile = self._draw_from_back()
+        if tile is None:
+            self.phase = 'ended'
+            return
+        self.players[idx].hand.append(tile)
+        self.current_turn = idx
+        self.last_drawn_tile = tile
+        self.last_discard = self.last_discard_player = None
+        self.phase = 'discarding'
+        self.lingshang_pending = True
+        self._after_draw(idx)
 
-        Args:
-            player_idx: Index of the player discarding.
-            tile:       The tile string to discard.
+    def discard_tile(self, idx, tile):
+        p = self._player(idx)
+        if p.declared_ready and tile != self.last_drawn_tile:
+            raise ValueError('报听后只能打出刚摸到的牌')
+        self._discard(idx, tile)
 
-        Raises:
-            ValueError: If wrong phase, not the player's turn, or tile not in hand.
-        """
-        self.lingshang_pending = False  # player chose to discard; no longer ling shang
-        if self.phase != "discarding":
-            raise ValueError(f"Cannot discard in phase '{self.phase}'.")
-        if player_idx != self.current_turn:
-            raise ValueError(f"It is not player {player_idx}'s turn.")
-
-        player = self.players[player_idx]
-        if tile not in player.hand:
-            raise ValueError(f"Tile '{tile}' is not in player {player_idx}'s hand.")
-        if is_flower_tile(tile):
-            raise ValueError(f"Cannot discard bonus tile '{tile}'; it is auto-collected.")
-
-        player.hand.remove(tile)
-        self.discards[player_idx].append(tile)
+    def _discard(self, idx, tile):
+        if self.phase != 'discarding' or idx != self.current_turn or self.final_round:
+            raise ValueError('Cannot discard now')
+        p = self.players[idx]
+        if tile not in p.hand:
+            raise ValueError('Tile is not in your hand')
+        p.hand.remove(tile)
+        p.egg_opportunity.finish()
+        self.discards[idx].append(tile)
+        if p.ready_discard_pending:
+            p.ready_discard_index = len(self.discards[idx]) - 1
+            p.ready_discard_pending = False
+        if self.player_count == 4 and len(self.first_discards) < 4:
+            self.first_discards.append((idx, tile))
+            expected = [(self.dealer_idx + n) % 4 for n in range(4)]
+            if len(self.first_discards) == 4 and [i for i, _ in self.first_discards] == expected:
+                tiles = [t for _, t in self.first_discards]
+                if len(set(tiles)) == 1 and tile in WIND_TILES:
+                    self._pay_all(self.dealer_idx, -1, '四风连打')
+                    self.four_winds_paid = True
         self.last_discard = tile
-        self.last_discard_player = player_idx
-
+        self.last_discard_player = idx
+        self.last_drawn_tile = None
+        self.lingshang_pending = False
         self._open_claim_window()
-        logger.debug("Player %d discarded '%s'. Room=%s", player_idx, tile, self.room_id)
+        self._refresh_treasure()
 
-    def claim_pung(self, player_idx: int) -> bool:
-        """
-        Submit a pung claim for the last discarded tile.
+    def _pay_all(self, idx, amount, reason):
+        for i, p in enumerate(self.players):
+            delta = (self.player_count - 1) * amount if i == idx else -amount
+            self.kong_chip_transfers[p.id] = self.kong_chip_transfers.get(p.id, 0) + delta
+        self.payment_events.append({'player_idx': idx, 'per_player': amount, 'reason': reason})
 
-        The claim is recorded; it takes effect when the claim window closes.
+    def record_kong_payment(self, idx, tile=None, concealed=False):
+        amount = 2 if concealed else 1
+        if tile in DRAGON_TILES:
+            amount *= 2
+        self._pay_all(idx, amount, '暗杠' if concealed else '明杠')
 
-        Args:
-            player_idx: Index of the claiming player.
+    def supplement_options(self, idx):
+        p = self._player(idx)
+        if self.phase != 'discarding' or idx != self.current_turn or self.final_round:
+            return []
+        # Finish choosing initial egg groups before extending any of them.
+        if self.egg_options(idx):
+            return []
+        # Before declaring ready, existing hand tiles may supplement an egg too.
+        # Once ready, only the newly drawn tile can leave the locked hand.
+        tiles = [self.last_drawn_tile] if p.declared_ready else list(dict.fromkeys(p.hand))
+        return [{'egg_index': i, 'tile': tile}
+                for i, egg in enumerate(p.eggs) for tile in tiles
+                if tile in p.hand and can_supplement(egg, tile)]
 
-        Returns:
-            True if the claim is valid and was recorded.
+    def supplement_egg(self, idx, egg_index, tile=None):
+        # Older clients omitted tile because their only option was last_drawn_tile.
+        if tile is None:
+            tile = self.last_drawn_tile
+        if (type(egg_index) is not int or not isinstance(tile, str)
+                or not any(o['egg_index'] == egg_index and o['tile'] == tile for o in self.supplement_options(idx))):
+            raise ValueError('当前不能用这张牌补这个蛋，请重新选择')
+        self.players[idx].egg_opportunity.finish()
+        self.players[idx].hand.remove(tile)
+        self._pending_extension = {'kind': 'egg', 'player_idx': idx, 'index': egg_index, 'tile': tile}
+        self.last_discard = tile
+        self.last_discard_player = idx
+        self._open_claim_window()
 
-        Raises:
-            ValueError: If not in claiming phase or player cannot claim.
-        """
-        if self.phase != "claiming":
-            raise ValueError("Not in claiming phase.")
-        if player_idx == self.last_discard_player:
-            raise ValueError("The discarder cannot claim their own tile.")
-        if player_idx not in self._pending_claims:
-            raise ValueError(f"Player {player_idx} is not eligible to claim.")
+    def _kong_preserves_waits(self, idx, tile, from_discard=False):
+        """A ready hand can kong only if its legal completing tile kinds stay equal."""
+        p = self._player(idx)
+        if not p.declared_ready:
+            return True
+        before, after = list(p.hand), list(p.hand)
+        melds = [list(meld) for meld in p.melds]
+        if from_discard:
+            if after.count(tile) < 3:
+                return False
+            for _ in range(3):
+                after.remove(tile)
+            melds.append([tile] * 4)
+        else:
+            if tile != self.last_drawn_tile or self.last_drawn_tile not in before:
+                return False
+            before.remove(self.last_drawn_tile)
+            extend = next((i for i, meld in enumerate(melds)
+                           if len(meld) == 3 and all(member == tile for member in meld)), None)
+            if extend is not None:
+                after.remove(tile)
+                melds[extend].append(tile)
+            elif after.count(tile) == 4:
+                for _ in range(4):
+                    after.remove(tile)
+                melds.append([tile] * 4)
+            else:
+                return False
+        original_waits = set(waiting_tiles(before, p.melds, p.eggs))
+        return bool(original_waits) and original_waits == set(waiting_tiles(after, melds, p.eggs))
 
-        tile = self.last_discard
-        player = self.players[player_idx]
+    def _kong_tiles(self, idx):
+        p = self.players[idx]
+        counts = Counter(p.hand)
+        tiles = ({t for t, n in counts.items() if n == 4}
+                 if not violates_chow_single_rule(p.melds, p.eggs, added_sets=1) else set())
+        # Adding to an existing pung changes no fixed-set count.
+        tiles.update(m[0] for m in p.melds if len(m) == 3 and len(set(m)) == 1 and counts[m[0]])
+        # A ready player can use the newly drawn tile for kong; no arbitrary hand edits.
+        if p.declared_ready:
+            tiles &= {self.last_drawn_tile}
+            tiles = {tile for tile in tiles if self._kong_preserves_waits(idx, tile)}
+        return sorted(tiles)
 
-        if not can_pung(player.hand_without_bonus(), tile):
-            return False
+    def kong_options(self, idx):
+        if self.phase != 'discarding' or idx != self.current_turn or self.final_round or self._player(idx).skip_kong:
+            return []
+        return self._kong_tiles(idx)
 
-        new_priority = self._claim_priority("pung")
-        current_priority = (
-            self._claim_priority(self._best_claim["type"])
-            if self._best_claim else -1
-        )
+    @staticmethod
+    def _append_meld(player, tiles, kind, from_player=None, called_tile=None):
+        # Legacy/manual states may not have metadata for their existing melds.
+        while len(player.meld_sources) < len(player.melds):
+            player.meld_sources.append(None)
+        player.melds.append(list(tiles))
+        player.meld_sources.append({
+            'kind': kind,
+            'from_player': from_player,
+            'called_tile': called_tile,
+        })
 
-        # Higher-priority claim always wins; for equal priority (pung vs pung)
-        # the player closest clockwise to the discarder takes precedence.
-        if new_priority > current_priority or (
-            new_priority == current_priority
-            and self._seat_distance(player_idx)
-                < self._seat_distance(self._best_claim["player_idx"])
-        ):
-            self._best_claim = {"player_idx": player_idx, "type": "pung", "tiles": []}
+    @staticmethod
+    def _mark_added_kong(player, meld_index, tile):
+        while len(player.meld_sources) < len(player.melds):
+            player.meld_sources.append(None)
+        source = player.meld_sources[meld_index]
+        player.meld_sources[meld_index] = {
+            'kind': 'added_kong',
+            'from_player': source.get('from_player') if source else None,
+            'called_tile': source.get('called_tile', tile) if source else tile,
+        }
 
-        self._skipped_claims.add(player_idx)
-        self._check_claim_window_closed()
-        return True
-
-    def claim_kong(self, player_idx: int, tile: str) -> bool:
-        """
-        Submit a kong claim.
-
-        Supports two kong types:
-          - Claimed kong: The last discarded tile completes 4-of-a-kind.
-          - Self-drawn kong: The player has 4-of-a-kind entirely in hand.
-            In this case, tile is the quad tile and last_discard is None.
-
-        Args:
-            player_idx: Index of the claiming player.
-            tile:       The tile forming the kong.
-
-        Returns:
-            True if the claim was recorded.
-
-        Raises:
-            ValueError: On invalid state.
-        """
-        player = self.players[player_idx]
-
-        # Self-drawn / extend-pung kong (during discarding phase)
-        if self.phase == "discarding" and player_idx == self.current_turn:
-            # ── Extend-pung (加杠): tile is in hand AND matches an existing pung ──
-            extend_meld_idx = next(
-                (i for i, m in enumerate(player.melds)
-                 if len(m) == 3 and m[0] == m[1] == m[2] == tile),
-                None,
-            )
-            if extend_meld_idx is not None and player.hand.count(tile) >= 1:
-                player.hand.remove(tile)
-                player.melds[extend_meld_idx].append(tile)  # 3-tile pung → 4-tile kong
-
-                # Open a rob-the-kong (搶杠) claim window for all other players.
-                # Only "win" claims are valid.
+    def claim_kong(self, idx, tile):
+        p = self._player(idx)
+        if p.skip_kong:
+            raise ValueError('已开启不杠，请先关闭后再操作')
+        if self.phase == 'discarding' and idx == self.current_turn:
+            if self.final_round or tile not in self._kong_tiles(idx):
+                raise ValueError('Invalid kong')
+            extend = next((i for i, m in enumerate(p.melds) if len(m) == 3 and len(set(m)) == 1 and m[0] == tile), None)
+            p.egg_opportunity.finish()
+            if extend is not None:
+                p.hand.remove(tile)
+                self._pending_extension = {'kind': 'kong', 'player_idx': idx, 'index': extend, 'tile': tile}
                 self._is_rob_kong_window = True
                 self._rob_kong_tile = tile
-                self._rob_kong_player_idx = player_idx
-                # Treat the kong tile as a pseudo-discard so declare_win / _resolve_claims
-                # work through the existing claiming-phase machinery.
+                self._rob_kong_player_idx = idx
                 self.last_discard = tile
-                self.last_discard_player = player_idx
-                self._pending_claims = {
-                    i for i in range(NUM_PLAYERS) if i != player_idx
-                }
-                self._skipped_claims.clear()
-                self._best_claim = None
-                self.phase = "claiming"
-                return True
-
-            # ── Concealed kong (暗杠): 4-of-a-kind entirely in hand ──
-            if player.hand.count(tile) < 4:
-                # Clear any stale lingshang flag so it doesn't bleed into the
-                # player's next discard after a failed kong attempt.
-                self.lingshang_pending = False
-                raise ValueError(
-                    f"Player {player_idx} cannot declare kong with '{tile}': "
-                    "no matching pung meld and fewer than 4 copies in hand."
-                )
-            meld = [tile] * 4
-            for t in meld:
-                player.hand.remove(t)
-            player.melds.append(meld)
-            replacement = self._draw_from_back()
-            if replacement is not None:
-                player.hand.append(replacement)
-                self._collect_bonus_tiles(player_idx)
-                # replacement may itself be a bonus tile; use hand[-1] after collection
-                self.last_drawn_tile = player.hand[-1] if player.hand else replacement
-                self.lingshang_pending = True
+                self.last_discard_player = idx
+                self._open_claim_window()
             else:
-                self.phase = "ended"
-                return True
-            # Record kong chip payment (each other player pays 1 chip)
-            self.record_kong_payment(player_idx)
-            # Player stays in discarding phase to discard again
+                for _ in range(4):
+                    p.hand.remove(tile)
+                p.concealed_kongs.add(len(p.melds))
+                self._append_meld(p, [tile] * 4, 'concealed_kong')
+                self.record_kong_payment(idx, tile, True)
+                self._replacement(idx)
             return True
-
-        # Claimed kong (from discard)
-        if self.phase != "claiming":
-            raise ValueError("Not in claiming phase.")
-        if player_idx == self.last_discard_player:
-            raise ValueError("The discarder cannot claim their own tile.")
-        if player_idx not in self._pending_claims:
-            raise ValueError(f"Player {player_idx} is not eligible to claim.")
-        if tile != self.last_discard:
-            raise ValueError(f"Claimed tile '{tile}' does not match last discard.")
-
-        if not can_kong(player.hand_without_bonus(), tile):
-            return False
-
-        new_priority = self._claim_priority("kong")
-        current_priority = (
-            self._claim_priority(self._best_claim["type"])
-            if self._best_claim else -1
-        )
-
-        # Higher-priority claim always wins; for equal priority (kong vs kong)
-        # the player closest clockwise to the discarder takes precedence.
-        if new_priority > current_priority or (
-            new_priority == current_priority
-            and self._seat_distance(player_idx)
-                < self._seat_distance(self._best_claim["player_idx"])
-        ):
-            self._best_claim = {"player_idx": player_idx, "type": "kong", "tiles": []}
-
-        self._skipped_claims.add(player_idx)
-        self._check_claim_window_closed()
+        if tile != self.last_discard or 'kong' not in self.get_available_actions(idx):
+            raise ValueError('Cannot claim this kong')
+        self._submit_claim(idx, 'kong', [])
         return True
 
-    def claim_chow(self, player_idx: int, tiles: list[str]) -> bool:
-        """
-        Submit a chow claim using two tiles from the player's hand.
-
-        Chow can only be claimed from the player to the left (i.e., the player
-        whose index is (player_idx - 1) % NUM_PLAYERS, which is the previous turn).
-
-        Args:
-            player_idx: Index of the claiming player.
-            tiles:      The two tiles from the player's hand that form the chow
-                        together with the discarded tile.
-
-        Returns:
-            True if the claim was recorded.
-
-        Raises:
-            ValueError: On invalid state or ineligible claim.
-        """
-        if self.phase != "claiming":
-            raise ValueError("Not in claiming phase.")
-        if player_idx not in self._pending_claims:
-            raise ValueError(f"Player {player_idx} is not eligible to claim.")
-
-        # Chow is only from the left player (directly before current player)
-        left_of_claimer = (player_idx - 1) % NUM_PLAYERS
-        if self.last_discard_player != left_of_claimer:
-            raise ValueError(
-                f"Player {player_idx} can only chow from the player to their left."
-            )
-
-        tile = self.last_discard
-        player = self.players[player_idx]
-        possible_chows = can_chow(player.hand_without_bonus(), tile)
-
-        # Verify the requested tiles form a valid chow with the discarded tile
-        requested_set = sorted(tiles + [tile])
-        valid = any(sorted(chow) == requested_set for chow in possible_chows)
-        if not valid:
-            return False
-
-        # Chow only accepted if no higher-priority claim exists
-        current_priority = (
-            self._claim_priority(self._best_claim["type"])
-            if self._best_claim else -1
-        )
-        if self._claim_priority("chow") > current_priority:
-            self._best_claim = {
-                "player_idx": player_idx,
-                "type": "chow",
-                "tiles": tiles,
-            }
-
-        self._skipped_claims.add(player_idx)
-        self._check_claim_window_closed()
+    def claim_pung(self, idx):
+        if 'pung' not in self.get_available_actions(idx):
+            raise ValueError('Cannot claim this pung')
+        self._submit_claim(idx, 'pung', [])
         return True
 
-    def declare_win(self, player_idx: int) -> dict:
-        """
-        Declare a win for the given player.
+    def claim_chow(self, idx, tiles):
+        if 'chow' not in self.get_available_actions(idx) or not isinstance(tiles, list) or len(tiles) != 2 or not all(isinstance(t, str) for t in tiles):
+            raise ValueError('Cannot chow: only normal upper-seat discards may be eaten')
+        if sorted(tiles + [self.last_discard]) not in [sorted(c) for c in can_chow(self.players[idx].hand, self.last_discard)]:
+            raise ValueError('Invalid chow tiles')
+        self._submit_claim(idx, 'chow', tiles)
+        return True
 
-        Supported win types:
-          - Self-draw (tsumo): During "discarding" phase (player just drew).
-          - Ron (claimed tile win): During "claiming" phase.
+    def _claim_priority(self, kind):
+        return {'win': 3, 'pung': 2, 'kong': 2, 'chow': 1}.get(kind, 0)
 
-        Args:
-            player_idx: Index of the winning player.
+    def _seat_distance(self, idx):
+        return (idx - self.last_discard_player) % self.player_count
 
-        Returns:
-            Score breakdown dict with keys: winner, winning_tile, ron, score, hand, melds.
+    def _claim_rank(self, kind, idx):
+        return (-self._claim_priority(kind), self._seat_distance(idx))
 
-        Raises:
-            ValueError: If the hand is not a valid winning hand.
-        """
-        player = self.players[player_idx]
-        ron = False
-        winning_tile: Optional[str] = None
-
-        if self.phase == "discarding" and player_idx == self.current_turn:
-            # Self-draw win: the last tile drawn is in the hand already.
-            # Use is_winning_hand_given_melds so declared meld tiles are treated
-            # as fixed and are NOT recombined with the concealed hand.
-            effective_hand = player.hand_without_bonus()
-            if not is_winning_hand_given_melds(effective_hand, len(player.melds)):
-                raise ValueError(f"Player {player_idx}'s hand is not a winning hand.")
-            _pre_han = calculate_han(effective_hand, player.melds, player.flowers, ron=False)
-            if _pre_han['total'] < MIN_HAN:
-                raise ValueError(
-                    f"Hand has only {_pre_han['total']} fan; minimum {MIN_HAN} required to win."
-                )
-            winning_tile = effective_hand[-1]  # conventionally the last drawn tile
-            ron = False
-
-        elif self.phase == "claiming":
-            if player_idx == self.last_discard_player:
-                raise ValueError("The discarder cannot win on their own discarded tile.")
-            if player_idx not in self._pending_claims:
-                raise ValueError(f"Player {player_idx} cannot claim in this window.")
-
-            tile = self.last_discard
-            # Validate using a temporary copy — do NOT modify the real hand here.
-            # _resolve_claims will add the tile and finalize when the window closes.
-            effective_hand = player.hand_without_bonus() + [tile]
-            if not is_winning_hand_given_melds(effective_hand, len(player.melds)):
-                raise ValueError(f"Player {player_idx}'s hand + '{tile}' is not a winning hand.")
-            _pre_han = calculate_han(effective_hand, player.melds, player.flowers, ron=True)
-            if _pre_han['total'] < MIN_HAN:
-                raise ValueError(
-                    f"Hand has only {_pre_han['total']} fan; minimum {MIN_HAN} required to win."
-                )
-
-            winning_tile = tile
-            ron = True
-
-            # Submit as the highest-priority claim
-            self._best_claim = {
-                "player_idx": player_idx,
-                "type": "win",
-                "tiles": [],
-            }
-            self._skipped_claims.add(player_idx)
-            self._check_claim_window_closed()
-
-            # _check_claim_window_closed may call _resolve_claims which sets phase to "ended"
-            if self.phase != "ended":
-                # Other players haven't responded yet; the win will be finalized later
-                # Score and hand updates happen in _resolve_claims when the window closes.
-                return {
-                    "winner": player.id,
-                    "winning_tile": winning_tile,
-                    "ron": ron,
-                    "score": 0,
-                    "hand": player.hand_without_bonus(),
-                    "melds": player.melds,
-                    "pending": True,
-                }
-
-        else:
-            raise ValueError(
-                f"Cannot declare win in phase '{self.phase}' for player {player_idx}."
-            )
-
-        # For claiming wins that closed the window immediately, _resolve_claims already
-        # called _finalize_win and updated the score — don't do it again.
-        if self.phase == "ended" and ron:
-            return {
-                "winner": player.id,
-                "winning_tile": winning_tile,
-                "ron": ron,
-                "score": player.score,
-                "hand": player.hand_without_bonus(),
-                "melds": player.melds,
-                "pending": False,
-            }
-
-        self._finalize_win(player_idx, winning_tile, ron)
-        # player.score is set inside _finalize_win (= han_total)
-
-        return {
-            "winner": player.id,
-            "winning_tile": winning_tile,
-            "ron": ron,
-            "score": player.score,   # = han_total (set by _finalize_win)
-            "hand": player.hand_without_bonus(),
-            "melds": player.melds,
-            "pending": False,
-        }
-
-    def skip_claim(self, player_idx: int) -> None:
-        """
-        Signal that the player passes on claiming the last discarded tile.
-
-        Args:
-            player_idx: Index of the player skipping.
-
-        Raises:
-            ValueError: If not in claiming phase.
-        """
-        if self.phase != "claiming":
-            raise ValueError("Not in claiming phase.")
-        if player_idx not in self._pending_claims:
-            return  # Already responded; ignore
-
-        self._skipped_claims.add(player_idx)
+    def _submit_claim(self, idx, kind, tiles):
+        if idx in self._skipped_claims:
+            raise ValueError('Already responded')
+        claim = {'player_idx': idx, 'type': kind, 'tiles': list(tiles)}
+        best = self._best_claim
+        if best is None or self._claim_rank(kind, idx) < self._claim_rank(best['type'], best['player_idx']):
+            self._best_claim = claim
+        self._skipped_claims.add(idx)
         self._check_claim_window_closed()
 
-    # _calculate_score removed: chip settlement is now han-based (see websocket._handle_game_over)
+    def _open_claim_window(self):
+        self._pending_claims = set(range(self.player_count)) - {self.last_discard_player}
+        self._skipped_claims.clear()
+        self._best_claim = None
+        self.claim_generation += 1
+        self.claim_opened_at = monotonic()
+        self.phase = 'claiming'
 
-    def get_available_actions(self, player_idx: int) -> list[str]:
-        """
-        Return a list of action strings available to the given player.
+    def skip_claim(self, idx):
+        self._player(idx)
+        if self.phase != 'claiming':
+            raise ValueError('Not in claiming phase')
+        if idx not in self._pending_claims:
+            return
+        self._skipped_claims.add(idx)
+        self._check_claim_window_closed()
 
-        Possible actions:
-          "draw"        - Draw a tile from the wall.
-          "discard"     - Discard a tile from hand.
-          "win"         - Declare a winning hand.
-          "pung"        - Claim a pung on the last discard.
-          "kong"        - Claim a kong (self or discard).
-          "chow"        - Claim a chow on the last discard.
-          "skip"        - Pass on claiming the last discard.
+    def _check_claim_window_closed(self):
+        if self.phase != 'claiming':
+            return
+        if self._best_claim is not None:
+            best_rank = self._claim_rank(self._best_claim['type'], self._best_claim['player_idx'])
+            for idx in sorted(self._pending_claims - self._skipped_claims):
+                can_beat = any(self._claim_priority(action) > 0 and self._claim_rank(action, idx) < best_rank
+                               for action in self.get_available_actions(idx))
+                if not can_beat:
+                    # A committed response can only be replaced by a stronger
+                    # one. Lower responses no longer affect this window.
+                    self._skipped_claims.add(idx)
+        if self._pending_claims.issubset(self._skipped_claims):
+            self._resolve_claims()
 
-        Args:
-            player_idx: Index of the querying player.
+    def _clear_claims(self):
+        self._pending_claims.clear()
+        self._skipped_claims.clear()
+        self._best_claim = None
+        self._is_rob_kong_window = False
+        self._rob_kong_tile = self._rob_kong_player_idx = None
 
-        Returns:
-            Sorted list of available action strings.
-        """
-        actions: list[str] = []
-        player = self.players[player_idx]
+    def _advance_turn(self):
+        self.current_turn = (self.current_turn + 1) % self.player_count
+        self.last_discard = self.last_discard_player = self.last_drawn_tile = None
+        self.phase = 'ended' if wall_finished(self.wall, self.treasure.revealed_tiles) else 'drawing'
+        self._clear_claims()
 
-        if self.phase == "ended":
-            return []
-
-        if self.phase == "drawing" and player_idx == self.current_turn:
-            actions.append("draw")
-
-        if self.phase == "discarding" and player_idx == self.current_turn:
-            actions.append("discard")
-            # Check self-draw win (declared melds are fixed — do NOT mix them
-            # back into the concealed hand for validation).
-            effective_hand = player.hand_without_bonus()
-            if is_winning_hand_given_melds(effective_hand, len(player.melds)):
-                han = calculate_han(effective_hand, player.melds, player.flowers, ron=False)
-                if han['total'] >= MIN_HAN:
-                    actions.append("win")
-            # Check self-drawn kong — concealed (4-of-a-kind) or extend-pung (加杠)
-            from collections import Counter
-            counts = Counter(player.hand_without_bonus())
-            has_concealed_kong = any(c >= 4 for c in counts.values())
-            pung_meld_tiles = {
-                m[0] for m in player.melds
-                if len(m) == 3 and m[0] == m[1] == m[2]
-            }
-            has_extend_pung = any(counts.get(t, 0) >= 1 for t in pung_meld_tiles)
-            if has_concealed_kong or has_extend_pung:
-                actions.append("kong")
-
-        if self.phase == "claiming" and player_idx != self.last_discard_player:
-            if player_idx in self._pending_claims and player_idx not in self._skipped_claims:
-                tile = self.last_discard
-                effective_hand = player.hand_without_bonus()
-
-                if self._is_rob_kong_window:
-                    # Rob-the-kong window (搶杠胡): ONLY win or skip allowed
-                    if is_winning_hand_given_melds(effective_hand + [tile], len(player.melds)):
-                        han = calculate_han(effective_hand + [tile], player.melds,
-                                            player.flowers, ron=True)
-                        if han['total'] >= MIN_HAN:
-                            actions.append("win")
-                    actions.append("skip")
-                    return sorted(set(actions))
-
-                # Normal claim window ─────────────────────────────────────────
-                # Check win (declared melds are fixed — do NOT mix them back).
-                if is_winning_hand_given_melds(effective_hand + [tile], len(player.melds)):
-                    han = calculate_han(effective_hand + [tile], player.melds, player.flowers, ron=True)
-                    if han['total'] >= MIN_HAN:
-                        actions.append("win")
-
-                # Check pung
-                if can_pung(effective_hand, tile):
-                    actions.append("pung")
-
-                # Check kong
-                if can_kong(effective_hand, tile):
-                    actions.append("kong")
-
-                # Check chow (only from left player)
-                left_of_player = (player_idx - 1) % NUM_PLAYERS
-                if self.last_discard_player == left_of_player:
-                    if can_chow(effective_hand, tile):
-                        actions.append("chow")
-
-                actions.append("skip")
-
-        return sorted(set(actions))
-
-    def to_dict(self, viewing_player_idx: Optional[int] = None) -> dict:
-        """
-        Serialize the game state to a JSON-compatible dictionary.
-
-        If viewing_player_idx is provided, other players' hands are hidden
-        (replaced with tile counts for privacy).
-
-        Args:
-            viewing_player_idx: The index of the player viewing the state,
-                                or None to reveal all hands (e.g., for debugging).
-
-        Returns:
-            Dictionary representation of the game state.
-        """
-        players_data = []
-        for i, player in enumerate(self.players):
-            if self.phase == "ended":
-                # Game over: reveal every player's hand for the post-game display.
-                hand_data = {"tiles": list(player.hand), "hidden": False}
-            elif viewing_player_idx is not None and i != viewing_player_idx:
-                # Hide hand tiles for other players during active play.
-                hand_data = {"hidden": True, "count": player.effective_tile_count()}
+    def _resolve_claims(self):
+        claim, extension = self._best_claim, self._pending_extension
+        self._pending_extension = None
+        if claim is None:
+            if extension:
+                p = self.players[extension['player_idx']]
+                if extension['kind'] == 'egg':
+                    p.eggs[extension['index']]['tiles'].append(extension['tile'])
+                    self._pay_all(extension['player_idx'], 1, '补蛋')
+                else:
+                    p.melds[extension['index']].append(extension['tile'])
+                    self._mark_added_kong(p, extension['index'], extension['tile'])
+                    self.record_kong_payment(extension['player_idx'], extension['tile'])
+                self._clear_claims()
+                self._refresh_treasure()
+                self._replacement(extension['player_idx'])
             else:
-                hand_data = {"tiles": list(player.hand), "hidden": False}
+                self._advance_turn()
+            return
+        idx, kind = claim['player_idx'], claim['type']
+        tile, discarder = self.last_discard, self.last_discard_player
+        p = self.players[idx]
+        if extension is None:
+            claimed_index = len(self.discards[discarder]) - 1
+            self.discards[discarder].pop()
+            if self.players[discarder].ready_discard_index == claimed_index:
+                self.players[discarder].ready_discard_index = None
+                self.players[discarder].ready_discard_pending = self.players[discarder].declared_ready
+        if kind == 'win':
+            p.hand.append(tile)
+            self._finalize_win(idx, tile, True)
+            self._clear_claims()
+            return
+        # Mark players skipped over by a pung before their first normal turn.
+        if kind == 'pung':
+            skipped = (discarder + 1) % self.player_count
+            while skipped != idx:
+                self.players[skipped].egg_opportunity.skipped_by_pung()
+                skipped = (skipped + 1) % self.player_count
+        if kind in ('pung', 'chow'):
+            p.egg_opportunity.claimed_first_meld()
+        else:
+            p.egg_opportunity.finish()
+        if kind == 'chow':
+            for t in claim['tiles']:
+                p.hand.remove(t)
+            self._append_meld(p, sorted(claim['tiles'] + [tile]), 'chow', discarder, tile)
+        else:
+            copies = 3 if kind == 'kong' else 2
+            for _ in range(copies):
+                p.hand.remove(tile)
+            meld_kind = 'open_kong' if kind == 'kong' else 'pung'
+            self._append_meld(p, [tile] * (copies + 1), meld_kind, discarder, tile)
+        self._clear_claims()
+        self.current_turn = idx
+        self.phase = 'discarding'
+        self.last_discard = self.last_discard_player = self.last_drawn_tile = None
+        self._refresh_treasure()
+        if kind == 'kong':
+            self.record_kong_payment(idx, tile)
+            self._replacement(idx)
 
-            players_data.append({
-                "index": i,
-                "id": player.id,
-                "hand": hand_data,
-                "melds": [list(m) for m in player.melds],
-                "flowers": list(player.flowers),
-                "score": player.score,
-                "is_ai": player.is_ai,
-                "claims_pending": player.claims_pending,
+    def declare_win(self, idx):
+        if 'win' not in self.get_available_actions(idx):
+            raise ValueError('Hand is not a winning hand or it is not your turn')
+        if self.phase == 'winning':
+            pending = self.pending_bao_win
+            self._finalize_win(idx, pending['winning_tile'], False, pending['bao_multiplier'],
+                               pending['scoring_hand'], pending['win_type'], pending['score'])
+            return {'pending': False, 'winner': self.winner, 'winning_tile': self.winning_tile,
+                    'ron': False, 'score': self.han_total}
+        if self.phase == 'claiming':
+            tile = self.last_discard
+            self._submit_claim(idx, 'win', [])
+            return {'pending': self.phase != 'ended', 'winner': self.players[idx].id, 'winning_tile': tile, 'ron': True, 'score': self.han_total}
+        self._finalize_win(idx, self.last_drawn_tile, False)
+        return {'pending': False, 'winner': self.winner, 'winning_tile': self.winning_tile, 'ron': False, 'score': self.han_total}
+
+    def _finalize_win(self, idx, tile, ron=False, bao_multiplier=1, scoring_hand=None, win_type=None, score=None):
+        p = self.players[idx]
+        score = score or self._score(idx, p.hand if scoring_hand is None else scoring_hand, tile)
+        if not score:
+            raise ValueError('Invalid winning hand')
+        self.scoring_hand = list(p.hand if scoring_hand is None else scoring_hand)
+        self.han_breakdown = list(score['breakdown'])
+        self.han_total = score['total'] * bao_multiplier
+        if bao_multiplier > 1:
+            self.han_breakdown.append({'name_cn': win_type, 'name_en': win_type, 'fan': bao_multiplier, 'multiplier': bao_multiplier})
+        self.winner, self.winning_tile = p.id, tile
+        self.win_ron = ron
+        self.win_discarder_idx = self.last_discard_player if ron else None
+        self.win_type = win_type or ('点炮胡' if ron else '自摸')
+        self.phase = 'ended'
+        self.pending_bao_win = None
+        p.score = self.han_total
+
+    def get_available_actions(self, idx):
+        p = self._player(idx)
+        if self.phase == 'ended':
+            return []
+        if self.phase == 'winning':
+            return ['win'] if self.pending_bao_win and idx == self.current_turn == self.pending_bao_win['player_idx'] else []
+        actions = []
+        if idx == self.current_turn and self.phase == 'drawing':
+            if self.egg_options(idx):
+                return ['lay_egg', 'finish_eggs']
+            return ['ready', 'draw'] if self.can_declare_ready(idx) else ['draw']
+        if idx == self.current_turn and self.phase == 'discarding':
+            actions.append('discard')
+            if self.last_drawn_tile and self._score(idx, p.hand, self.last_drawn_tile):
+                actions.append('win')
+            if self._kong_tiles(idx) and not self.final_round:
+                actions.append('kong')
+            if self.egg_options(idx):
+                actions.extend(['lay_egg', 'finish_eggs'])
+            if self.supplement_options(idx):
+                actions.append('supplement_egg')
+        if self.phase == 'claiming' and idx in self._pending_claims and idx not in self._skipped_claims:
+            tile = self.last_discard
+            actions.append('skip')
+            if self._score(idx, p.hand + [tile], tile):
+                actions.append('win')
+            if self._is_rob_kong_window:
+                return actions
+            may_add_set = not violates_chow_single_rule(p.melds, p.eggs, added_sets=1)
+            if not p.declared_ready and may_add_set and can_pung(p.hand, tile):
+                actions.append('pung')
+            if self._pending_extension is None:
+                if (may_add_set and can_kong(p.hand, tile) and not self.final_round
+                        and self._kong_preserves_waits(idx, tile, from_discard=True)):
+                    actions.append('kong')
+                if (not p.declared_ready and idx == (self.last_discard_player + 1) % self.player_count
+                        and not violates_chow_single_rule(p.melds, p.eggs, added_sets=1, adding_chow=True)
+                        and can_chow(p.hand, tile)):
+                    actions.append('chow')
+        actions = [action for action in actions
+                   if not (action in ('chow', 'pung', 'kong') and getattr(p, f'skip_{action}'))]
+        if self.phase == 'claiming' and self._best_claim is not None:
+            best = self._best_claim
+            best_rank = self._claim_rank(best['type'], best['player_idx'])
+            actions = [action for action in actions if action == 'skip'
+                       or self._claim_rank(action, idx) < best_rank]
+        return actions
+
+    def to_dict(self, viewing_player_idx: Optional[int] = None):
+        """Build a view: own/winning hand only; fixed groups and treasure reveal at end."""
+        players = []
+        for idx, player in enumerate(self.players):
+            reveal_fixed = self.phase == 'ended' or idx == viewing_player_idx
+            reveal_hand = idx == viewing_player_idx or (self.phase == 'ended' and player.id == self.winner)
+            melds = [
+                list(meld) if reveal_fixed or index not in player.concealed_kongs else [None] * 4
+                for index, meld in enumerate(player.melds)
+            ]
+            sources = []
+            for index in range(len(player.melds)):
+                if index in player.concealed_kongs:
+                    # No source or called tile exists for a concealed kong.
+                    sources.append({'kind': 'concealed_kong', 'from_player': None, 'called_tile': None})
+                else:
+                    source = player.meld_sources[index] if index < len(player.meld_sources) else None
+                    sources.append(dict(source) if source else None)
+            hand = (
+                {'tiles': list(player.hand), 'hidden': False}
+                if reveal_hand else {'hidden': True, 'count': len(player.hand)}
+            )
+            players.append({
+                'index': idx,
+                'id': player.id,
+                'hand': hand,
+                'melds': melds,
+                'meld_sources': sources,
+                'eggs': [{'kind': egg['kind'], 'tiles': list(egg['tiles'])} for egg in player.eggs],
+                'flowers': list(player.flowers),
+                'score': player.score,
+                'is_ai': player.is_ai,
+                'auto_play': player.auto_play,
+                'claims_pending': idx in self._pending_claims,
+                'declared_ready': player.declared_ready,
+                'ready_discard_index': player.ready_discard_index,
             })
-
-        return {
-            "room_id": self.room_id,
-            "phase": self.phase,
-            "current_turn": self.current_turn,
-            "dealer_idx": self.dealer_idx,
-            "round_wind_idx": self.round_wind_idx,
-            "last_discard": self.last_discard,
-            "last_discard_player": self.last_discard_player,
-            "wall_remaining": len(self.wall),
-            "discards": [list(pile) for pile in self.discards],
-            "players": players_data,
-            "winner": self.winner,
-            "winning_tile": self.winning_tile,
-            "available_actions": (
-                self.get_available_actions(viewing_player_idx)
-                if viewing_player_idx is not None
-                else []
-            ),
+        viewer_ready = viewing_player_idx is not None and self.players[viewing_player_idx].declared_ready
+        claim_type = 'normal'
+        if self._is_rob_kong_window:
+            claim_type = 'rob_kong'
+        elif self._pending_extension:
+            claim_type = 'supplement_egg'
+        state = {
+            'room_id': self.room_id,
+            'player_count': self.player_count,
+            'phase': self.phase,
+            'current_turn': self.current_turn,
+            'dealer_idx': self.dealer_idx,
+            'round_wind_idx': self.round_wind_idx,
+            'last_discard': self.last_discard,
+            'last_discard_player': self.last_discard_player,
+            'last_drawn_tile': self.last_drawn_tile if viewing_player_idx == self.current_turn else None,
+            'claim_type': claim_type,
+            'claim_generation': self.claim_generation,
+            'wall_remaining': self.remaining_tiles(),
+            'treasure': self.treasure.view_for(viewer_ready or self.phase == 'ended'),
+            'discards': [list(pile) for pile in self.discards],
+            'players': players,
+            'winner': self.winner,
+            'winning_tile': self.winning_tile,
+            'win_type': self.win_type,
+            'win_ron': self.win_ron,
+            'win_discarder_idx': self.win_discarder_idx,
+            'han_breakdown': list(self.han_breakdown),
+            'han_total': self.han_total,
+            'scoring_hand': list(self.scoring_hand) if self.scoring_hand is not None else None,
+            'payment_events': list(self.payment_events),
+            'side_payments': dict(self.kong_chip_transfers),
+            'final_round': self.final_round,
+            'available_actions': [],
+            'egg_options': [],
+            'kong_options': [],
+            'ready_discards': [],
+            'ready_available': False,
+            'ready_waits': [],
+            'listening_waits': [],
+            'hand_requirements': None,
+            'discard_waits': {},
+            'possible_remaining_counts': {},
+            'supplement_options': [],
+            'pending_bao_win': self.pending_bao_win_for(viewing_player_idx),
+            'self_controls': self.players[viewing_player_idx].controls() if viewing_player_idx is not None else None,
         }
+        if viewing_player_idx is not None:
+            manual = not self.players[viewing_player_idx].auto_play
+            ready_available = manual and self.can_declare_ready(viewing_player_idx)
+            state.update({
+                'available_actions': self.get_available_actions(viewing_player_idx) if manual else [],
+                'egg_options': self.egg_options(viewing_player_idx) if manual else [],
+                'kong_options': self.kong_options(viewing_player_idx) if manual else [],
+                'ready_discards': [],
+                'ready_available': ready_available,
+                'ready_waits': self._waits(viewing_player_idx) if ready_available else [],
+                'listening_waits': self.listening_waits(viewing_player_idx),
+                'hand_requirements': self.hand_requirements(viewing_player_idx),
+                'discard_waits': self.discard_waits(viewing_player_idx),
+                'possible_remaining_counts': self.possible_remaining_counts(viewing_player_idx),
+                'supplement_options': self.supplement_options(viewing_player_idx) if manual else [],
+            })
+        return state

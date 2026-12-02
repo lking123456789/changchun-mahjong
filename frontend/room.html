@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#eef1e5" />
+  <title>房间准备 · 长春麻将</title>
+  <link rel="stylesheet" href="css/room-theme.css?v=seats3" />
+  <link rel="stylesheet" href="css/lan-access.css?v=lan1" />
+</head>
+<body>
+  <div class="room-shell">
+    <header class="room-topbar">
+      <a href="index.html" class="room-brand"><span aria-hidden="true">雀</span>长春麻将</a>
+      <a href="index.html" class="back-lobby">返回大厅</a>
+    </header>
+    <main>
+      <div class="room-heading">
+        <h1 id="room-name">正在进入房间…</h1>
+        <form id="player-name-form" class="player-name-form" hidden>
+          <label for="player-name">昵称</label><input id="player-name" type="text" maxlength="32" autocomplete="nickname" aria-label="我的昵称" /><button id="save-player-name" type="submit">保存</button>
+        </form>
+        <p id="room-error" class="room-error" role="alert" hidden></p>
+        <span id="room-status" class="room-status">连接中</span>
+      </div>
+      <div class="room-layout" id="room-content" hidden>
+        <section class="players-panel" aria-labelledby="players-heading">
+          <div class="section-heading"><h2 id="players-heading">入座玩家</h2><span id="seat-count">0 / 4</span></div>
+          <div id="room-seats" class="seat-grid" aria-live="polite"></div>
+          <div class="players-caption"><span id="host-note">正在确认房主</span></div>
+        </section>
+        <aside class="settings-column">
+          <section class="settings-panel" aria-labelledby="settings-heading">
+            <div class="section-heading"><h2 id="settings-heading">对局设置</h2><span class="rule-tag">长春玩法</span></div>
+            <div class="settings-fields">
+              <div><label for="room-circles">圈数</label><select id="room-circles" disabled>
+                <option value="1">1 圈</option><option value="2">2 圈</option><option value="4">4 圈</option><option value="8">8 圈</option>
+              </select></div>
+              <div><label for="room-starting-score">起始积分</label><input id="room-starting-score" type="number" min="0" max="1000000" step="1" inputmode="numeric" value="0" disabled /></div>
+            </div>
+            <div class="settings-notes"><p class="setting-help">每4圈随机换座</p><p id="settings-owner-note" class="muted">由房主设置</p></div>
+          </section>
+          <section id="room-lan-access" class="invite-panel lan-access" aria-labelledby="invite-heading">
+            <div class="lan-heading"><h2 id="invite-heading">同 Wi-Fi 邀请好友</h2><button data-lan-edit type="button" class="lan-edit" hidden>换地址</button></div>
+            <div class="invite-field"><input id="invite-link" data-lan-link readonly aria-label="房间邀请链接" /><button id="copy-invite" data-lan-copy type="button">复制</button></div>
+            <select data-lan-select class="lan-select" aria-label="选择与手机同一网络的电脑地址" hidden></select>
+            <div data-lan-manual class="lan-manual" hidden><input data-lan-address class="lan-address" placeholder="电脑 IP，如 192.168.1.20" aria-label="电脑的局域网 IP 或地址" inputmode="url" autocomplete="off" /><button data-lan-apply class="lan-apply" type="button">使用</button></div>
+            <p id="invite-feedback" data-lan-feedback role="status" class="invite-feedback"></p>
+            <p id="local-link-note" class="local-link-note" hidden>本机链接：请用局域网 IP 打开后邀请好友。</p>
+          </section>
+        </aside>
+      </div>
+      <section id="room-start-panel" class="start-panel" hidden aria-label="开始对局">
+        <div><strong id="start-title">等待好友入座</strong><p id="start-help">开局随机座位与庄家</p></div>
+        <div class="start-actions">
+          <button type="button" class="secondary" id="fill-bots" hidden>补齐电脑</button>
+          <button type="button" class="primary" id="start-game" disabled>开始对局</button>
+          <a id="return-game" class="primary link-button" hidden>返回牌桌</a>
+          <a id="view-results" class="primary link-button" hidden>查看总成绩</a>
+        </div>
+      </section>
+    </main>
+    <footer class="room-footer"><span id="room-code"></span><span id="sync-state" role="status">正在连接房间</span></footer>
+  </div>
+  <script src="js/lan-access.js?v=lan1"></script>
+  <script src="js/room.js?v=seats3"></script>
+</body>
+</html>

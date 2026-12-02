@@ -1,493 +1,179 @@
 <!DOCTYPE html>
-<html lang="zh-TW">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>麻將遊戲 – Game Board</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>长春麻将 · 牌桌</title>
+  <script>window.MAHJONG_MUTED = true;</script>
+  <style>
+    body.lotus-loading { background:#18251f!important; }
+    body.lotus-loading > :not(#lotus-loading):not(#topbar):not(script) { visibility:hidden!important; }
+    body.lotus-loading #status-bar.error { visibility:visible!important;z-index:3001; }
+    #lotus-loading { position:fixed;inset:0;z-index:2000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#18251f;color:#e8dfc7;font:14px sans-serif; }
+    #lotus-loading[hidden] { display:none; }
+    #lotus-loading button { padding:9px 20px;border:1px solid #b5a071;border-radius:6px;background:#293b30;color:#f3e9d1; }
+    body.lotus-loading #topbar { z-index:3002; }
+  </style>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@700;900&display=swap" />
-  <link rel="stylesheet" href="css/style.css" />
-  <style>
-    /* ---- Game page specific layout overrides ---- */
-    body {
-      display: flex;
-      flex-direction: column;
-      height: 100vh;
-      overflow: hidden;
-    }
-
-    /* Make the board fill remaining space */
-    .board-wrapper {
-      flex: 1;
-      display: grid;
-      grid-template-areas:
-        ".      top     ."
-        "left   center  right"
-        ".      bottom  .";
-      grid-template-columns: 200px 1fr 200px;
-      grid-template-rows: 150px 1fr 160px;
-      gap: 5px;
-      padding: 5px;
-      min-height: 0;
-      overflow: visible; /* allow selected-tile drop-shadow glow to show above #area-bottom */
-    }
-
-    /* ---- Player areas ---- */
-    #area-top    { grid-area: top;    }
-    #area-left   { grid-area: left;   }
-    #area-right  { grid-area: right;  }
-    #area-bottom { grid-area: bottom; }
-    #area-center { grid-area: center; }
-
-    #area-bottom {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-      background: rgba(0,60,0,0.45);
-      border: 2px solid #4a9a4a;
-      border-radius: 8px;
-      padding: 6px;
-      overflow: visible; /* allow selected tile to lift above the border */
-    }
-
-    #area-top, #area-left, #area-right {
-      background: var(--panel-bg);
-      border: 2px solid rgba(255,255,255,0.12);
-      border-radius: 8px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
-      padding: 6px;
-      overflow: hidden;
-    }
-
-    /* Center table */
-    #area-center {
-      background: var(--felt);
-      border: 2px solid rgba(255,255,255,0.12);
-      border-radius: 10px;
-      display: flex;
-      flex-direction: column;
-      padding: 8px;
-      gap: 6px;
-      min-height: 0;
-      overflow: hidden;
-    }
-
-    .center-top-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 0.85rem;
-      color: var(--text-muted);
-      flex-shrink: 0;
-    }
-
-    .center-top-row .wall-info {
-      font-size: 0.9rem;
-    }
-
-    .center-top-row .wall-info span {
-      color: var(--text-light);
-      font-weight: bold;
-    }
-
-    .discards-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      grid-template-rows: 1fr 1fr;
-      grid-template-areas:
-        "left-pile  top-pile"
-        "my-pile    right-pile";
-      gap: 5px;
-      flex: 1;
-      min-height: 0;
-      overflow: hidden;
-    }
-
-    .discard-pile {
-      background: rgba(0,0,0,0.2);
-      border: 1px solid rgba(255,255,255,0.08);
-      border-radius: 5px;
-      padding: 3px;
-      display: flex;
-      flex-wrap: wrap;
-      align-content: flex-start;
-      gap: 1px;
-      overflow: hidden;
-      min-height: 0;
-      /* No transition: grid-area / border / background are set once at init;
-         any transition here fires on every game_state broadcast and causes flicker. */
-    }
-
-    /* 自己的弃牌堆：金色边框 + 淡绿底 */
-    .discard-pile.my-discard-pile {
-      border-color: rgba(212, 160, 23, 0.55);
-      background: rgba(0, 50, 0, 0.35);
-    }
-
-    .discard-pile-label {
-      width: 100%;
-      font-size: 0.6rem;
-      color: var(--text-muted);
-      text-align: center;
-      flex-shrink: 0;
-    }
-
-    /* 自己弃牌堆标签：金色高亮 */
-    .discard-pile.my-discard-pile .discard-pile-label {
-      color: var(--accent);
-      font-weight: 600;
-    }
-
-    /* My hand within bottom area */
-    #my-hand-label {
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      align-self: flex-start;
-      padding-left: 4px;
-    }
-
-    #my-hand {
-      display: flex;
-      flex-wrap: nowrap;
-      gap: 0;              /* was 3px — eliminated by tile negative margins */
-      overflow: visible;   /* was overflow-x:auto which clips overflow-y, hiding the glow */
-      padding: 14px 4px 4px; /* top padding gives room for the tile to lift without clipping */
-      align-items: flex-end;
-      max-width: 100%;
-    }
-
-    #my-melds {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 3px;
-      justify-content: center;
-      max-width: 100%;
-    }
-
-    /* Left/right face-down opponent tiles – orient vertically */
-    #area-left .opponent-hand,
-    #area-right .opponent-hand {
-      flex-direction: row;
-      flex-wrap: wrap;
-      justify-content: center;
-      max-height: 120px;
-      overflow: hidden;
-    }
-
-    /* Action bar: fixed at bottom under the board */
-    #action-bar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 5px;
-      justify-content: center;
-      align-items: center;
-      background: rgba(0,0,0,0.55);
-      padding: 6px 12px;
-      border-top: 1px solid rgba(255,255,255,0.1);
-      flex-shrink: 0;
-    }
-
-    #action-bar .btn {
-      min-width: 76px;
-      padding: 0.45rem 0.9rem;
-    }
-
-    /* Status bar */
-    #status-bar {
-      text-align: center;
-      padding: 4px 12px;
-      font-size: 0.82rem;
-      background: rgba(0,0,0,0.4);
-      border-top: 1px solid rgba(255,255,255,0.07);
-      min-height: 1.8rem;
-      flex-shrink: 0;
-    }
-
-    /* Topbar */
-    #topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      background: rgba(0,0,0,0.55);
-      padding: 6px 14px;
-      border-bottom: 1px solid rgba(255,255,255,0.1);
-      flex-shrink: 0;
-    }
-
-    #topbar h1 {
-      font-size: 1.05rem;
-      color: var(--accent);
-      letter-spacing: 1px;
-    }
-
-    #topbar .back-link {
-      color: var(--text-muted);
-      text-decoration: none;
-      font-size: 0.82rem;
-    }
-
-    #topbar .back-link:hover { color: var(--text-light); }
-
-    #room-info {
-      font-size: 0.78rem;
-      color: var(--text-muted);
-      text-align: center;
-    }
-
-    .conn-status {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      font-size: 0.78rem;
-      color: var(--text-muted);
-    }
-
-    /* Player labels inside areas */
-    .player-label {
-      font-size: 0.72rem;
-      color: var(--text-muted);
-      text-align: center;
-    }
-
-    .player-label .player-name {
-      display: block;
-      color: var(--text-light);
-      font-weight: 600;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      max-width: 160px;
-    }
-
-    .player-label .player-score {
-      color: var(--accent);
-    }
-
-    .active-turn {
-      border-color: var(--accent) !important;
-      box-shadow: 0 0 10px rgba(212,160,23,0.35);
-    }
-
-    /* ── 桌面 / 平板（宽度断点）──────────────────────────── */
-    @media (max-width: 1100px) {
-      .board-wrapper {
-        grid-template-columns: 160px 1fr 160px;
-        grid-template-rows: 130px 1fr 150px;
-      }
-    }
-
-    /* ── 手机竖屏专用布局（≤ 600px 宽）────────────────────
-       核心改变：top / bottom 横跨全部三列
-         原来：". top ." / ". bottom ."  → 对面/手牌只占中间列约 145px（极窄）
-         现在："top top top" / "bottom bottom bottom"
-                → 对面玩家 & 我的手牌均铺满全屏宽度
-
-       典型竖屏 375×667：
-         侧边栏 75px × 2 = 150px，中央 375-150-10 = 215px
-         对面/手牌宽 ≈ 355px（大幅改善）
-    ─────────────────────────────────────────────────────── */
-    @media (max-width: 600px) {
-      /* 顶栏：隐藏长 UUID */
-      #room-info { display: none; }
-      #topbar h1 { font-size: 0.85rem; letter-spacing: 0; }
-
-      /* ── 顶部玩家标签（全宽，空间充裕）──────────────────── */
-      #area-top .player-label {
-        display: flex;
-        flex-direction: row;
-        align-items: center;
-        justify-content: center;
-        gap: 6px;
-        font-size: 0.68rem;
-      }
-      #area-top .player-label .player-name {
-        max-width: 140px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      #area-top .player-label .player-score {
-        white-space: nowrap;
-        flex-shrink: 0;
-      }
-
-      /* ── 侧边玩家标签（75px 宽，极紧凑）────────────────── */
-      /* 策略：font-size:0 让玩家名文字不可见，但 dealer-badge 有自己的
-         font-size 所以仍然显示；只展示庄标志 + 筹码数 */
-      #area-left .player-label,
-      #area-right .player-label {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 1px;
-        max-width: 73px;
-        overflow: hidden;
-      }
-      /* 名字文字隐藏（font-size:0），庄标志保留自身 font-size */
-      #area-left .player-label .player-name,
-      #area-right .player-label .player-name {
-        font-size: 0;
-        line-height: 0;
-      }
-      #area-left .player-label .dealer-badge,
-      #area-right .player-label .dealer-badge {
-        font-size: 0.72rem; /* 恢复庄字可见 */
-        line-height: 1.2;
-      }
-      #area-left .player-label .player-score,
-      #area-right .player-label .player-score {
-        white-space: nowrap;
-        font-size: 0.58rem;
-      }
-
-      /* Grid 重构：top/bottom 跨全列 */
-      .board-wrapper {
-        grid-template-areas:
-          "top    top    top"
-          "left   center right"
-          "bottom bottom bottom";
-        grid-template-columns: 75px 1fr 75px;
-        /* top: 最大 80px / bottom: 最大 135px / center: 剩余 */
-        grid-template-rows: min(80px, 14%) minmax(80px, 1fr) min(135px, 36%);
-      }
-
-      /* 手牌区：全宽后允许横向滚动 */
-      #my-hand {
-        overflow-x: auto !important;
-        overflow-y: visible !important;
-        scroll-behavior: smooth;
-        -webkit-overflow-scrolling: touch;
-      }
-
-      /* action-bar 不被手牌遮挡 */
-      #action-bar { position: relative; z-index: 10; }
-
-      /* 手牌尺寸 */
-      .my-hand .tile     { width: 32px !important; height: 46px !important; }
-      .my-hand .tile-img { width: 32px !important; height: 46px !important; }
-
-      /* 副露牌尺寸 */
-      #my-melds .tile     { width: 22px !important; height: 32px !important; }
-      #my-melds .tile-img { width: 22px !important; height: 32px !important; }
-
-      /* 侧边对手手牌：在 75px 宽列里多行排列，移除高度上限 */
-      #area-left  .opponent-hand,
-      #area-right .opponent-hand {
-        flex-wrap: wrap;
-        max-height: none;
-        overflow: hidden;
-      }
-
-      /* ── 胡牌弹窗：Bottom Sheet 样式，避免遮挡桌面翻牌 ─────
-         弹窗固定在屏幕底部，高度上限约 55vh，让牌桌上半部
-         （对家 + 左右玩家翻牌）完整露出。内容超出时可滚动。 */
-      #game-over-modal {
-        align-items: flex-end;
-      }
-      #game-over-modal .modal-box {
-        width: 100%;
-        max-width: 100%;
-        max-height: 55vh;
-        border-radius: 14px 14px 0 0;
-        padding: 1rem 1rem 1.2rem;
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
-      }
-    }
-  </style>
+  <link rel="stylesheet" href="css/style.css?v=tile-loading1" />
+  <link rel="stylesheet" href="css/table-theme.css?v=egg-pile2" />
+  <link rel="stylesheet" href="css/mobile-landscape.css?v=review-public5" />
+  <link rel="stylesheet" href="css/round-result.css?v=treasure-label42" />
+  <link rel="stylesheet" href="css/player-controls.css?v=1" />
+  <link rel="stylesheet" href="css/river-inspect.css?v=ready-hud1" />
+  <link rel="stylesheet" href="css/listening-tiles.css?v=ready-hud1" />
+  <link rel="stylesheet" href="css/hand-requirements.css?v=fixed-aligned2" />
+  <link rel="stylesheet" href="css/table-refinement.css?v=river-gap2" />
+  <link rel="stylesheet" href="css/phone-polish.css?v=river-gap2" />
+  <link rel="stylesheet" href="css/lotus-original.css?v=3" />
+  <link rel="stylesheet" href="css/lotus-native.css?v=compact-own-row44" />
 </head>
-<body>
+<body class="table-page lotus-loading">
+  <div id="lotus-loading" role="status" aria-live="polite">
+    <span id="lotus-loading-message">正在准备牌桌…</span>
+    <button id="lotus-loading-retry" hidden onclick="location.reload()">重新加载</button>
+  </div>
+  <script>
+    window.lotusBootError = function () {
+      document.getElementById('lotus-loading-message').textContent='牌桌加载失败，请重新加载';
+      document.getElementById('lotus-loading-retry').hidden=false;
+    };
+    setTimeout(function () {
+      if (!document.body.classList.contains('lotus-loading')) return;
+      document.getElementById('lotus-loading-message').textContent = window.__lotusSnapshot
+        ? (window.lotusLoadStage || '牌桌资源加载较慢') + '，可点击重新加载'
+        : '正在等待房间连接，可点击重新加载';
+      document.getElementById('lotus-loading-retry').hidden=false;
+    },15000);
+  </script>
 
   <!-- ====================================================
        TOP BAR
   ==================================================== -->
   <div id="topbar">
-    <h1>麻將遊戲</h1>
-    <div id="room-info">Connecting…</div>
+    <h1>长春麻将</h1>
+    <div id="room-info">正在连接</div>
     <div class="conn-status">
       <span class="conn-indicator connecting" id="conn-dot"></span>
-      <span id="conn-text">Connecting</span>
+      <span id="conn-text">连接中</span>
     </div>
+    <button id="btn-fullscreen" type="button" aria-label="全屏横屏">全屏</button>
     <button id="btn-speech" class="btn btn-audio" title="中文语音开关 / Toggle voice">
       <span id="speech-icon">🔊</span>
     </button>
-    <a class="back-link" href="index.html">&larr; Back to Lobby</a>
+    <a class="back-link" href="index.html">返回大厅</a>
   </div>
+
+  <aside id="landscape-hint" hidden aria-label="横屏提示">
+    <span class="rotate-phone" aria-hidden="true"></span>
+    <span id="landscape-hint-text">横过手机，牌桌和操作会更清楚</span>
+    <button id="btn-landscape-fullscreen" type="button">全屏横屏</button>
+    <button id="btn-dismiss-landscape" type="button" aria-label="关闭横屏提示">×</button>
+  </aside>
+  <div id="mobile-view-status" role="status" aria-live="polite"></div>
 
   <!-- ====================================================
        MAIN BOARD
   ==================================================== -->
-  <div class="board-wrapper">
+  <aside id="treasure-panel" aria-label="宝牌" aria-live="polite">
+    <div class="treasure-group unified-treasure"><span>宝牌</span><div class="treasure-inline"><div id="expired-treasures" class="round-treasure-old"></div><div id="active-treasure">未打宝</div></div></div>
+  </aside>
+  <div class="board-wrapper"><div class="table-seams" aria-hidden="true"></div>
+      <div class="opponent-strip" id="top-strip">
+        <div class="opponent-hand" id="top-hand"></div>
+        <div class="opp-melds" id="top-melds" aria-label="该玩家右手边的副露与蛋"></div>
+      </div>
+      <div class="opponent-strip" id="left-strip">
+        <div class="opponent-hand" id="left-hand"></div>
+        <div class="opp-melds" id="left-melds" aria-label="该玩家右手边的副露与蛋"></div>
+      </div>
+      <div class="opponent-strip" id="right-strip">
+        <div class="opponent-hand" id="right-hand"></div>
+        <div class="opp-melds" id="right-melds" aria-label="该玩家右手边的副露与蛋"></div>
+      </div>
 
     <!-- TOP PLAYER -->
-    <div id="area-top" class="player-area">
+    <div id="area-top" class="player-area"><span class="seat-avatar" aria-hidden="true">对</span>
       <div class="player-label" id="top-label">
         <span class="player-name">–</span>
-        <span class="player-score">Score: 0</span>
+        <span class="player-score">0</span>
       </div>
-      <div class="opponent-hand" id="top-hand"></div>
-      <div class="opp-melds" id="top-melds" style="display:flex;flex-wrap:wrap;gap:2px;justify-content:center;"></div>
+
     </div>
 
     <!-- LEFT PLAYER -->
-    <div id="area-left" class="player-area">
+    <div id="area-left" class="player-area"><span class="seat-avatar" aria-hidden="true">上</span>
       <div class="player-label" id="left-label">
         <span class="player-name">–</span>
-        <span class="player-score">Score: 0</span>
+        <span class="player-score">0</span>
       </div>
-      <div class="opponent-hand" id="left-hand"></div>
-      <div class="opp-melds" id="left-melds" style="display:flex;flex-wrap:wrap;gap:2px;justify-content:center;"></div>
+
     </div>
 
     <!-- CENTER TABLE -->
     <div id="area-center">
       <div class="center-top-row">
-        <div class="wall-info">Wall: <span id="wall-count">–</span></div>
+        <div class="table-round" id="table-round">长春麻将</div><div class="wall-info"><span id="wall-count">–</span><small>余牌</small></div>
         <div id="center-phase" style="color:var(--accent);font-size:0.85rem;"></div>
         <div id="last-discard" style="font-size:0.8rem;display:flex;align-items:center;gap:4px;"></div>
       </div>
 
+      <div id="compass-scores" aria-label="四家分数">
+        <span class="compass-wind wind-bottom" id="wind-bottom"></span>
+        <span class="compass-wind wind-right" id="wind-right"></span>
+        <span class="compass-wind wind-top" id="wind-top"></span>
+        <span class="compass-wind wind-left" id="wind-left"></span>
+        <div class="compass-score score-top" id="score-top"></div>
+        <div class="compass-score score-right" id="score-right"></div>
+        <div class="compass-score score-bottom" id="score-bottom"></div>
+        <div class="compass-score score-left" id="score-left"></div>
+      </div>
       <div class="discards-grid">
-        <div class="discard-pile" id="discard-pile-0">
-          <div class="discard-pile-label">P1</div>
+        <div class="river-seat" data-seat="bottom">
+          <div class="discard-pile" id="discard-pile-0">
+            <div class="discard-pile-label">P1</div>
+          </div>
         </div>
-        <div class="discard-pile" id="discard-pile-1">
-          <div class="discard-pile-label">P2</div>
+        <div class="river-seat" data-seat="right">
+          <div class="discard-pile" id="discard-pile-1">
+            <div class="discard-pile-label">P2</div>
+          </div>
         </div>
-        <div class="discard-pile" id="discard-pile-2">
-          <div class="discard-pile-label">P3</div>
+        <div class="river-seat" data-seat="top">
+          <div class="discard-pile" id="discard-pile-2">
+            <div class="discard-pile-label">P3</div>
+          </div>
         </div>
-        <div class="discard-pile" id="discard-pile-3">
-          <div class="discard-pile-label">P4</div>
+        <div class="river-seat" data-seat="left">
+          <div class="discard-pile" id="discard-pile-3">
+            <div class="discard-pile-label">P4</div>
+          </div>
         </div>
       </div>
     </div>
 
     <!-- RIGHT PLAYER -->
-    <div id="area-right" class="player-area">
+    <div id="area-right" class="player-area"><span class="seat-avatar" aria-hidden="true">下</span>
       <div class="player-label" id="right-label">
         <span class="player-name">–</span>
-        <span class="player-score">Score: 0</span>
+        <span class="player-score">0</span>
       </div>
-      <div class="opponent-hand" id="right-hand"></div>
-      <div class="opp-melds" id="right-melds" style="display:flex;flex-wrap:wrap;gap:2px;justify-content:center;"></div>
+
     </div>
 
     <!-- BOTTOM – MY HAND -->
-    <div id="area-bottom">
+    <div id="area-bottom"><span class="seat-avatar self-avatar" aria-hidden="true">我</span>
       <div id="my-hand-label">
-        <span class="player-name" id="my-player-name">Your hand</span>
+        <span class="player-name" id="my-player-name">我的手牌</span>
         &nbsp;
-        <span class="player-score" id="my-player-score">Score: 0</span>
+        <span class="player-score" id="my-player-score">0</span>
       </div>
-      <div class="my-hand" id="my-hand"></div>
-      <div class="my-melds" id="my-melds"></div>
+      <div class="self-tile-row">
+        <div class="my-hand" id="my-hand"></div>
+        <div class="my-melds" id="my-melds" aria-label="我的右手边副露与蛋"></div>
+      </div>
     </div>
 
   </div><!-- /board-wrapper -->
@@ -495,58 +181,66 @@
   <!-- ====================================================
        ACTION BUTTONS
   ==================================================== -->
+  <div id="changchun-notice" aria-live="polite"></div>
+  <div id="egg-supplement-choices" aria-live="polite"></div>
   <div id="action-bar">
-    <button class="btn" id="btn-start">Start Game 開始</button>
-    <button class="btn" id="btn-discard" disabled>Discard 打</button>
-    <button class="btn hidden" id="btn-pung"  disabled>Pung 碰</button>
-    <button class="btn hidden" id="btn-chow"  disabled>Chow 吃</button>
-    <button class="btn hidden" id="btn-kong"  disabled>Kong 槓</button>
-    <button class="btn hidden" id="btn-win"   disabled>Win 胡!</button>
-    <button class="btn hidden" id="btn-skip"  disabled>Skip 過</button>
+    <button class="btn table-action action-win hidden" id="btn-win" data-action="win" disabled>胡</button>
+    <button class="btn table-action action-egg action-word hidden" id="btn-lay-egg" data-action="lay_egg" disabled>下蛋</button>
+    <button class="btn table-action action-egg action-utility hidden" id="btn-finish-eggs" data-action="finish_eggs" disabled>下蛋结束</button>
+    <button class="btn table-action action-egg action-word hidden" id="btn-supplement-egg" data-action="supplement_egg" disabled>补蛋</button>
+    <button class="btn table-action action-kong hidden" id="btn-kong" data-action="kong" disabled>杠</button>
+    <button class="btn table-action action-pung hidden" id="btn-pung" data-action="pung" disabled>碰</button>
+    <button class="btn table-action action-chow hidden" id="btn-chow" data-action="chow" disabled>吃</button>
+    <button class="btn table-action action-discard action-word" id="btn-discard" data-action="discard" disabled>出牌</button>
+    <button class="btn table-action action-skip hidden" id="btn-skip" data-action="skip" disabled>过</button>
+    <button class="btn table-action action-ready action-word hidden" id="btn-ready" data-action="ready" disabled>报听</button>
+    <button class="btn table-action action-draw action-utility hidden" id="btn-draw" data-action="draw" disabled>先摸牌</button>
+    <button class="btn table-action action-start action-utility" id="btn-start">开始对局</button>
   </div>
 
   <!-- ====================================================
        STATUS BAR
   ==================================================== -->
-  <div class="status-bar" id="status-bar">Connecting to game server…</div>
+  <div class="status-bar" id="status-bar">正在连接牌桌…</div>
 
   <!-- ====================================================
        CLAIM WINDOW OVERLAY
   ==================================================== -->
-  <div class="claim-overlay hidden" id="claim-overlay">
+  <section class="claim-overlay hidden" id="claim-overlay" role="region" aria-label="响应来牌">
+    <div id="claim-pointer" class="hidden" aria-hidden="true"></div>
     <div class="claim-box">
-      <h3>Claim Tile?</h3>
-      <div class="claim-countdown-bar" id="claim-countdown-bar">
-        <span class="claim-countdown-label">自动跳过 / Auto-skip in</span>
-        <span class="claim-countdown" id="claim-countdown">30</span>
-        <span class="claim-countdown-label">s</span>
+      <div class="claim-source">
+        <div class="claim-tile-display" id="claim-tile-display"></div>
+        <span id="claim-context">可响应这张牌</span>
+        <strong id="claim-tile-name" data-tile="" class="hidden"></strong>
       </div>
-      <div class="claim-tile-display" id="claim-tile-display"></div>
-      <p style="font-size:0.85rem;color:var(--text-muted);margin-bottom:1rem;">
-        Tile: <strong id="claim-tile-name" data-tile=""></strong>
-      </p>
+      <div id="claim-options" class="claim-options hidden" aria-label="选择吃牌组合"></div>
       <div class="claim-actions" id="claim-actions-btns"></div>
+      <div class="claim-countdown-bar" id="claim-countdown-bar" aria-label="自动过牌倒计时">
+        <span class="claim-countdown" id="claim-countdown">30</span>
+        <span class="claim-countdown-label">秒</span>
+      </div>
     </div>
-  </div>
+  </section>
 
   <!-- ====================================================
        GAME OVER MODAL
   ==================================================== -->
   <div class="modal-overlay hidden" id="game-over-modal">
     <div class="modal-box">
-      <h2>Game Over!</h2>
-      <div class="winner-name">Winner: <strong id="winner-name">–</strong></div>
+      <h2>本局结算</h2>
+      <div class="winner-name">胡牌玩家 <strong id="winner-name">–</strong></div>
       <div id="win-type-label" style="font-size:0.9rem;margin:0.2rem 0 0.5rem;color:var(--text-muted);"></div>
 
       <div id="round-number-label" style="font-size:0.85rem;color:var(--text-muted);margin-bottom:0.5rem;"></div>
       <!-- Fan breakdown (populated by JS when winner exists) -->
       <div id="han-breakdown-section" class="han-section hidden">
-        <div class="han-section-title">番数详情 / Fan Breakdown</div>
+        <div class="han-section-title">胡牌倍率</div>
         <table class="han-table">
           <tbody id="han-body"></tbody>
           <tfoot>
             <tr class="han-total-row">
-              <td>合计 / Total</td>
+              <td>牌型倍率合计</td>
               <td id="han-total">–</td>
             </tr>
           </tfoot>
@@ -555,15 +249,16 @@
 
       <table class="scores-table">
         <thead>
-          <tr><th>玩家 / Player</th><th>本局筹码 / Round Chips</th><th>累计筹码 / Chips</th></tr>
+          <tr><th>玩家</th><th>本局得分</th><th>累计分数</th></tr>
         </thead>
         <tbody id="scores-body"></tbody>
       </table>
 
       <div class="modal-actions">
-        <button class="btn btn-secondary" id="btn-close-modal">Close</button>
-        <button class="btn btn-primary"   id="btn-play-again">Play Again 再来一局</button>
-        <button class="btn btn-secondary" id="btn-back-lobby">Back to Lobby</button>
+        <button class="btn btn-secondary" id="btn-close-modal">查看牌桌</button>
+        <button class="btn btn-primary"   id="btn-play-again">再来一局</button>
+        <button class="btn btn-secondary" id="btn-view-results">查看输赢</button>
+        <button class="btn btn-secondary" id="btn-back-lobby">返回大厅</button>
       </div>
     </div>
   </div>
@@ -571,8 +266,20 @@
   <!-- ====================================================
        SCRIPTS
   ==================================================== -->
+  <script src="js/mobile-table.js?v=1"></script>
   <script src="js/speech.js?v=20260225e"></script>
-  <script src="js/game.js?v=20260225e"></script>
+  <script src="js/egg-picker.js?v=unique-combination2"></script>
+  <script src="js/lotus-egg-zones.js?v=1"></script>
+  <script src="js/meld-view.js?v=lotus1"></script>
+  <script src="js/round-result.js?v=treasure-label42"></script>
+  <script src="js/player-controls.js?v=1"></script>
+  <script src="js/river-inspect.js?v=lotus-eggs1"></script>
+  <script src="js/listening-tiles.js?v=meld-eggs43"></script>
+  <script src="js/hand-requirements.js?v=fixed-aligned2"></script>
+  <script src="js/discard-motion.js?v=lotus3"></script>
+  <script src="js/long-press-hover.js?v=no-tile-title2"></script>
+  <script src="js/game.js?v=treasure-label42"></script>
+  <script type="module" src="js/lotus-native.bundle.js?v=matched-side-gap51" onerror="lotusBootError()"></script>
   <script>
     /*
      * Patch renderOpponent to use the dedicated DOM elements
@@ -587,12 +294,13 @@
         const labelEl = document.getElementById(`${position}-label`);
         const handEl  = document.getElementById(`${position}-hand`);
         const meldsEl = document.getElementById(`${position}-melds`);
+        sizeOpponentRail(player, position, state);
 
         const areaEl  = document.getElementById(`area-${position}`);
 
         if (areaEl) {
           // Guard: only toggle class when it actually needs to change.
-          const shouldBeActive = state.current_turn === playerIdx;
+          const shouldBeActive = state.phase === 'ended' ? player.id === state.winner : state.current_turn === playerIdx;
           if (areaEl.classList.contains('active-turn') !== shouldBeActive) {
             areaEl.classList.toggle('active-turn', shouldBeActive);
           }
@@ -602,12 +310,13 @@
           const chips = (state.cumulative_scores || {})[player.id] ?? '–';
           const isDealer = state.dealer_idx === playerIdx;
           // Guard: skip innerHTML write when nothing changed.
-          const labelKey = `${player.id}|${chips}|${isDealer}`;
+          const side = (state.side_payments || {})[player.id] || 0;
+          const labelKey = JSON.stringify([player.id, player.display_name, chips, isDealer, player.declared_ready, side]);
           if (labelEl.dataset.labelKey !== labelKey) {
             labelEl.dataset.labelKey = labelKey;
             const dealerBadge = isDealer ? '<span class="dealer-badge">庄</span>' : '';
-            labelEl.innerHTML = `<span class="player-name">${escapeHtmlLocal(player.id)}${dealerBadge}</span>
-              <span class="player-score">筹码: ${chips}</span>`;
+            labelEl.innerHTML = `<span class="player-name">${escapeHtmlLocal(displayPlayerName(player))}</span>${dealerBadge}${player.declared_ready ? '<span class="ready-badge">听</span>' : ''}
+              <span class="player-score">筹码: ${chips}</span><span class="side-score">本局附加分 ${side > 0 ? '+' : ''}${side}</span>`;
           }
         }
 
@@ -615,23 +324,23 @@
           const w = position === 'left' || position === 'right' ? '18px' : '20px';
           const h = position === 'left' || position === 'right' ? '26px' : '28px';
 
-          if (window._endReveal) {
-            // ── End-game reveal: show tiles face-up ─────────────────────────
-            // Use larger sizes so tiles are legible.
+          if (revealOpponentHand(player, state)) {
+            // Only the winner exposes a concealed hand; public melds stay separate.
             const rw = position === 'left' || position === 'right' ? '22px' : '26px';
             const rh = position === 'left' || position === 'right' ? '31px' : '36px';
-            const tiles = getHandTiles(player);
+            const tiles = sortHandTiles(tableHandTiles(player, state));
             const winnerIdx = state.winner
               ? (state.players || []).findIndex(p => p.id === state.winner)
               : -1;
             const winTile   = state.winning_tile || null;
-            const revealKey = tiles.join(',') + '|reveal|' + (winTile || '');
+            const ronSource = tableRonSource(state);
+            const revealKey = tiles.join(',') + '|reveal|' + [winTile, state.winner, state.win_ron, state.win_discarder_idx].join(':');
             if (handEl.dataset.tilesKey !== revealKey) {
               handEl.dataset.tilesKey = revealKey;
               handEl.innerHTML = '';
               let winMarked = false;
               tiles.forEach(t => {
-                const isWin = !winMarked && t === winTile && playerIdx === winnerIdx;
+                const isWin = !ronSource && !winMarked && t === winTile && playerIdx === winnerIdx;
                 if (isWin) winMarked = true;
                 const el = makeTileEl(t, { winning: isWin });
                 el.style.width  = rw;
@@ -666,46 +375,17 @@
         }
 
         if (meldsEl) {
-          // Rebuild melds (and flowers in reveal mode) when they change.
-          const flowers     = player.flowers || [];
-          const revealSuffix = window._endReveal ? '|reveal|' + flowers.join(',') : '';
-          const newMeldsKey  = JSON.stringify(player.melds || []) + revealSuffix;
-          if (meldsEl.dataset.meldsKey !== newMeldsKey) {
-            meldsEl.dataset.meldsKey = newMeldsKey;
-            meldsEl.innerHTML = '';
-            (player.melds || []).forEach(meld => {
-              const group = document.createElement('span');
-              group.className = 'meld-group';
-              meld.forEach(t => {
-                const te = makeTileEl(t);
-                te.style.width  = '16px';
-                te.style.height = '22px';
-                te.style.fontSize = '0.5rem';
-                group.appendChild(te);
-              });
-              meldsEl.appendChild(group);
-            });
-            // Show flowers / seasons in reveal mode
-            if (window._endReveal && flowers.length) {
-              const sep = document.createElement('span');
-              sep.className = 'end-flowers-sep';
-              sep.textContent = '🌸';
-              sep.style.cssText = 'font-size:0.6rem;opacity:0.7;margin:0 2px;';
-              meldsEl.appendChild(sep);
-              flowers.forEach(t => {
-                const te = makeTileEl(t);
-                te.style.width  = '16px';
-                te.style.height = '22px';
-                te.style.fontSize = '0.5rem';
-                meldsEl.appendChild(te);
-              });
-            }
+          const key = JSON.stringify([player.melds, player.meld_sources, player.eggs, window._endReveal, playerIdx, state.players.length]);
+          if (meldsEl.dataset.meldsKey !== key) {
+            meldsEl.dataset.meldsKey = key;
+            MeldView.render(meldsEl, player, playerIdx, makeTileEl, state.players.length);
           }
         }
       };
 
       // Also patch renderMyHand to use the pre-built elements
       window.renderMyHand = function(player, playerIdx, state) {
+        sizeOwnMelds(player, state);
         const handEl  = document.getElementById('my-hand');
         const meldsEl = document.getElementById('my-melds');
         const nameEl  = document.getElementById('my-player-name');
@@ -713,25 +393,32 @@
 
         if (nameEl) {
           const isDealer = state.dealer_idx === playerIdx;
-          const nameKey  = `${player.id}|${isDealer}`;
+          const nameKey  = JSON.stringify([player.id, player.display_name, isDealer, player.declared_ready]);
           if (nameEl.dataset.nameKey !== nameKey) {
             nameEl.dataset.nameKey = nameKey;
             const dealerBadge = isDealer ? '<span class="dealer-badge">庄</span>' : '';
-            nameEl.innerHTML = escapeHtmlLocal(player.id || 'Your hand') + dealerBadge;
+            nameEl.innerHTML = escapeHtmlLocal(displayPlayerName(player)) + dealerBadge + (player.declared_ready ? '<span class="ready-badge">听</span>' : '');
           }
         }
         if (scoreEl) {
-          const chips = `筹码: ${(state.cumulative_scores || {})[player.id] ?? '–'}`;
+          const side = (state.side_payments || {})[player.id] || 0;
+          const chips = `筹码: ${(state.cumulative_scores || {})[player.id] ?? '–'} · 本局附加分 ${side > 0 ? '+' : ''}${side}`;
           if (scoreEl.textContent !== chips) scoreEl.textContent = chips;
         }
 
         if (handEl) {
-          const newTiles    = sortHandTiles(getHandTiles(player));
+          const presentation = handDrawPresentation(player, playerIdx, state);
+          handEl.classList.toggle('has-fixed-groups',Boolean(player.melds?.length||player.eggs?.length));
+          const newTiles = presentation.tiles;
+          const hasDrawn = presentation.drawn;
+          handEl.style.setProperty('--hand-slot-count',String(Math.max(2,14-3*((player.melds?.length||0)+(player.eggs?.length||0)))));
+          handEl.classList.toggle('has-drawn-tile', Boolean(hasDrawn));
           const winTile     = state.winning_tile || null;
           const isWinner    = state.winner && player.id === state.winner;
           // Include reveal/winning info in the cache key so rebuilds happen when needed.
-          const revealSuffix = window._endReveal ? '|reveal|' + (winTile || '') : '';
-          const newTilesKey  = newTiles.join(',') + revealSuffix;
+          const ronSource = tableRonSource(state);
+          const revealSuffix = window._endReveal ? '|reveal|' + [winTile, state.winner, state.win_ron, state.win_discarder_idx].join(':') : '';
+          const newTilesKey  = newTiles.join(',') + revealSuffix + `|draw:${hasDrawn}|bao:${presentation.bao}|virtual:${presentation.virtual}`;
 
           if (handEl.dataset.tilesKey !== newTilesKey) {
             handEl.dataset.tilesKey = newTilesKey;
@@ -741,7 +428,7 @@
               // End-game: not clickable; highlight winning tile once.
               let winMarked = false;
               newTiles.forEach(tileStr => {
-                const isWin = !winMarked && isWinner && tileStr === winTile;
+                const isWin = !ronSource && !winMarked && isWinner && tileStr === winTile;
                 if (isWin) winMarked = true;
                 handEl.appendChild(makeTileEl(tileStr, { winning: isWin }));
               });
@@ -752,41 +439,35 @@
             }
           }
 
+          handEl.querySelectorAll('.tile').forEach((el,index) => {
+            const bao = presentation.bao && index === newTiles.length - 1;
+            el.classList.toggle('bao-preview-tile', bao);
+            if (bao) el.setAttribute('aria-label', `${el.title}，${presentation.virtual ? '通宝展示牌' : '摸宝牌'}`);
+          });
           if (!window._endReveal) {
             // Sync selection state only when it has actually changed.
-            const selKey = selectedTile || '';
+            const selKey = JSON.stringify([selectedTile, player.declared_ready, hasDrawn, state.phase, state.current_turn]);
             if (handEl.dataset.selectedTile !== selKey) {
               handEl.dataset.selectedTile = selKey;
+              const readyTarget = player.declared_ready ? readyDrawnElement(state) : null;
               handEl.querySelectorAll('.tile').forEach(el => {
-                el.classList.toggle('selected', el.dataset.tile === selectedTile);
+                el.classList.toggle('selected', player.declared_ready ? el === readyTarget && selectedTile !== null : el.dataset.tile === selectedTile);
               });
             }
           }
         }
 
         if (meldsEl) {
-          // Only rebuild melds/flowers when they change.
-          const newMeldsKey = JSON.stringify([...(player.melds || []), ...(player.flowers || [])]);
-          if (meldsEl.dataset.meldsKey !== newMeldsKey) {
-            meldsEl.dataset.meldsKey = newMeldsKey;
-            meldsEl.innerHTML = '';
-            (player.melds || []).forEach(meld => {
-              const group = document.createElement('span');
-              group.className = 'meld-group';
-              meld.forEach(t => group.appendChild(makeTileEl(t)));
-              meldsEl.appendChild(group);
-            });
-            (player.flowers || []).forEach(t => {
-              const el = makeTileEl(t);
-              el.style.marginLeft = '3px';
-              meldsEl.appendChild(el);
-            });
+          const key = JSON.stringify([player.melds, player.meld_sources, player.eggs, window._endReveal, playerIdx, state.players.length]);
+          if (meldsEl.dataset.meldsKey !== key) {
+            meldsEl.dataset.meldsKey = key;
+            MeldView.render(meldsEl, player, playerIdx, makeTileEl, state.players.length);
           }
         }
 
         const bottomArea = document.getElementById('area-bottom');
         if (bottomArea) {
-          const shouldBeActive = state.current_turn === playerIdx;
+          const shouldBeActive = state.phase === 'ended' ? player.id === state.winner : state.current_turn === playerIdx;
           if (bottomArea.classList.contains('active-turn') !== shouldBeActive) {
             bottomArea.classList.toggle('active-turn', shouldBeActive);
           }

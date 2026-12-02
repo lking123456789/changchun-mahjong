@@ -11,3 +11,13 @@ build/
 .coverage
 node_modules/
 coverage/
+server.stdout.log
+server.stderr.log
+server.pid
+htmlcov/
+backups/
+
+.pytest_cache/
+*.log
+.env.*
+!.env.example

@@ -1,0 +1,6 @@
+services:
+  mahjong:
+    build: .
+    ports:
+      - "8768:8080"
+    restart: unless-stopped

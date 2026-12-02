@@ -22,6 +22,15 @@ from api.websocket import router as ws_router
 
 app = FastAPI(title="Mahjong Game")
 
+
+@app.middleware('http')
+async def no_store_game_data(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith('/api/'):
+        # Rooms and scores live only in this process, not in browser HTTP caches.
+        response.headers['Cache-Control'] = 'no-store'
+    return response
+
 # ---------------------------------------------------------------------------
 # CORS – allow all origins during development
 # ---------------------------------------------------------------------------

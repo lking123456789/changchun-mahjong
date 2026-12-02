@@ -668,7 +668,7 @@ class TestLingShangPendingInGameState:
         gs.current_turn = 0
         gs.last_drawn_tile = "BAMBOO_1"
         # Put tiles in wall so kong replacement works
-        gs.wall = ["CHARACTERS_2"] * 10
+        gs.wall = ["CHARACTERS_2"] * 30
         return gs
 
     def test_lingshang_pending_set_after_concealed_kong(self):
@@ -693,54 +693,32 @@ class TestLingShangPendingInGameState:
 # ---------------------------------------------------------------------------
 
 
-class TestBonusTileChain:
-    """_collect_bonus_tiles should handle consecutive bonus tiles correctly."""
+class TestChangchunDeckWithoutBonusTiles:
+    """The active Changchun state excludes flowers and reserves twelve tiles."""
 
-    def _make_gs(self, wall=None):
+    def test_initial_deck_excludes_flowers_and_seasons(self):
         from game.game_state import GameState
-        gs = GameState(room_id="btc-test", player_ids=["p0", "p1", "p2", "p3"])
-        # Use a controlled wall of plain tiles so replacements are predictable.
-        gs.wall = wall if wall is not None else ["BAMBOO_5"] * 20
-        return gs
-
-    def test_single_bonus_tile_collected(self):
-        """A single flower in hand is moved to flowers and replaced by 1 wall tile."""
-        gs = self._make_gs(wall=["CIRCLES_9", "BAMBOO_5"])
-        gs.players[0].hand = ["FLOWER_1", "BAMBOO_1", "BAMBOO_2"]
-        gs._collect_bonus_tiles(0)
-        assert "FLOWER_1" not in gs.players[0].hand
-        assert "FLOWER_1" in gs.players[0].flowers
-        # 1 replacement drawn → hand stays at 3 non-bonus tiles
         from game.tiles import is_flower_tile
-        normal = [t for t in gs.players[0].hand if not is_flower_tile(t)]
-        assert len(normal) == 3
+        gs = GameState('flower-free', list('abcd'))
+        assert len(gs.wall) == 136
+        assert not any(is_flower_tile(tile) for tile in gs.wall)
 
-    def test_two_bonus_tiles_both_collected(self):
-        """Two flowers in hand: both move to flowers, exactly 2 replacements drawn."""
-        # Wall is purely plain tiles so no further chaining occurs.
-        gs = self._make_gs(wall=["CIRCLES_1", "CIRCLES_2", "CIRCLES_3"])
-        gs.players[0].hand = ["FLOWER_1", "FLOWER_2", "BAMBOO_1"]
-        wall_before = len(gs.wall)
-        gs._collect_bonus_tiles(0)
-        assert "FLOWER_1" in gs.players[0].flowers
-        assert "FLOWER_2" in gs.players[0].flowers
-        assert "FLOWER_1" not in gs.players[0].hand
-        assert "FLOWER_2" not in gs.players[0].hand
-        assert len(gs.wall) == wall_before - 2
-
-    def test_bonus_chain_replacement_also_bonus(self):
-        """If replacement tile is also a flower, that flower is also collected."""
-        # wall[-1] is drawn first: FLOWER_3 → then BAMBOO_5
-        gs = self._make_gs(wall=["BAMBOO_5", "FLOWER_3"])
-        gs.players[0].hand = ["FLOWER_1", "BAMBOO_1"]
-        gs._collect_bonus_tiles(0)
-        # FLOWER_1 collected → FLOWER_3 drawn → FLOWER_3 collected → BAMBOO_5 drawn
-        assert "FLOWER_1" in gs.players[0].flowers
-        assert "FLOWER_3" in gs.players[0].flowers
+    def test_dealt_hands_need_no_bonus_replacements(self):
+        from game.game_state import GameState
         from game.tiles import is_flower_tile
-        normal = [t for t in gs.players[0].hand if not is_flower_tile(t)]
-        assert sorted(normal) == ["BAMBOO_1", "BAMBOO_5"]
-        assert len(gs.wall) == 0
+        gs = GameState('deal', list('abcd'))
+        gs.deal_initial_tiles()
+        assert len(gs.wall) == 83
+        assert [len(p.hand) for p in gs.players] == [14, 13, 13, 13]
+        assert all(not p.flowers for p in gs.players)
+        assert not any(is_flower_tile(tile) for p in gs.players for tile in p.hand)
+
+    def test_replacement_draw_respects_reserved_tail(self):
+        from game.game_state import GameState
+        gs = GameState('tail', list('abcd'))
+        gs.wall = ['CIRCLES_2'] * 12
+        assert gs._draw_from_back() is None
+        assert len(gs.wall) == 12
 
 
 class TestIsWinningHandGivenMelds:

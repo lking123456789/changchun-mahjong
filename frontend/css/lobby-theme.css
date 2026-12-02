@@ -1,0 +1,132 @@
+/* Lobby styling is deliberately scoped so the game table owns its layout. */
+.salon-lobby {
+  margin: 0;
+  min-height: 100dvh;
+  height: auto;
+  color: #35584a;
+  background: radial-gradient(ellipse at 77% 17%, #e1ecd9 0, transparent 48%), linear-gradient(145deg, #f7f4e9, #f3f0e5 78%);
+  font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --salon-gold: #8c6b32;
+}
+.salon-lobby * { box-sizing: border-box; }
+.salon-lobby { overflow-x: clip; }
+.salon-shell { width: min(1180px, calc(100% - 96px)); margin: 0 auto; }
+.salon-topbar { display: flex; justify-content: space-between; align-items: center; padding: 30px 0; border-bottom: 1px solid #9bab9155; }
+.salon-brand { display: flex; gap: 13px; align-items: center; text-decoration: none; color: #35584a; font-size: 19px; font-weight: 600; letter-spacing: 2px; }
+.brand-seal { display: grid; place-items: center; width: 38px; height: 42px; border: 1px solid #a6854c8c; border-radius: 3px; color: var(--salon-gold); font-size: 26px; font-family: "STKaiti", "KaiTi", serif; }
+.salon-local { font-size: 12px; letter-spacing: 1px; color: #657a6a; }
+.salon-hero { background: radial-gradient(ellipse at 75% 45%, #e6eddf 0, transparent 65%); display: grid; grid-template-columns: 1fr 1fr; align-items: center; min-height: 365px; position: relative; }
+.hero-copy { padding: 40px 0; }
+.hero-kicker { margin: 0 0 20px; color: var(--salon-gold); font-size: 12px; letter-spacing: 5px; }
+.salon-lobby h1 { margin: 0; color: #315447; font-family: "Noto Serif SC", "Songti SC", "SimSun", serif; font-size: clamp(40px, 4.4vw, 62px); font-weight: 600; line-height: 1.27; letter-spacing: 4px; }
+.hero-description { margin: 22px 0 0; color: #657969; font-size: 13px; line-height: 1.9; letter-spacing: .5px; }
+.hero-tiles { position: relative; height: 300px; }
+.tile-ring { position: absolute; width: 295px; height: 295px; border: 1px solid #9eaf8747; border-radius: 50%; left: 50%; top: 47%; transform: translate(-50%, -50%); }
+.tile-ring::after { content: ""; position: absolute; inset: 20px; border: 1px solid #9eaf8726; border-radius: 50%; }
+.hero-tile { position: absolute; top: 58px; height: 190px; filter: drop-shadow(14px 20px 13px #556b4e36); z-index: 2; }
+.tile-one { left: calc(50% - 150px); transform: rotate(-18deg) translateY(12px); }
+.tile-two { left: calc(50% - 62px); transform: rotate(-3deg) translateY(-8px); z-index: 3; }
+.tile-three { left: calc(50% + 25px); transform: rotate(14deg) translateY(6px); z-index: 4; }
+.table-shadow { position: absolute; height: 24px; width: 290px; background: #8e9f7738; filter: blur(17px); border-radius: 50%; bottom: 23px; left: calc(50% - 145px); }
+.salon-rooms { border-top: 1px solid #a7b39470; border-bottom: 1px solid #a7b39455; padding-top: 23px; }
+.salon-room-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 20px; }
+.player-name-form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: -2px 0 18px; font-size: 12px; }
+.player-name-form label { color: #506a59; }
+.player-name-form input { width: 180px; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid #b2bda0; border-radius: 4px; background: #fffdf5; color: #35584a; font: inherit; }
+.player-name-form input::placeholder { color: #7a8d75; }
+.player-name-form input:focus { outline: 2px solid #a68c4b22; border-color: #a68c4b; }
+.player-name-form input[aria-invalid="true"] { border-color: #ac5443; }
+.player-name-form button { height: 36px; padding: 0 13px; border: 1px solid #a7b394; border-radius: 4px; background: #e4eadb; color: #35584a; font: inherit; cursor: pointer; }
+.player-name-form button:hover { background: #d9e4cd; }
+#player-name-status { font-size: 11px; color: #657b68; }
+#player-name-status.is-error { color: #ac5443; }
+.room-heading-copy { display: flex; align-items: baseline; gap: 14px; }
+.salon-lobby h2 { font-size: 23px; margin: 0; font-weight: 500; letter-spacing: 2px; color: #35584a; }
+.room-count { font-size: 12px; color: #64796a; }
+.salon-create { border: 1px solid #c9ac6c; color: #3e4d38; background: linear-gradient(110deg, #f0dba6, #e8ca83); border-radius: 4px; padding: 12px 24px; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 5px 18px #7d89601a; transition: filter .15s, transform .15s; }
+.salon-create span { font-size: 20px; line-height: .7; vertical-align: -1px; margin-right: 5px; }
+.salon-create:hover { filter: brightness(1.1); transform: translateY(-1px); }
+.salon-create:disabled { opacity: .55; cursor: wait; transform: none; }
+.salon-lobby .rooms-table-wrap { border: none; border-radius: 0; overflow: visible; background: transparent; }
+.salon-lobby .rooms-table { width: 100%; border-collapse: collapse; background: transparent; font-size: 14px; }
+.salon-lobby .rooms-table th { padding: 12px 18px; background: #dfe7d6a6; color: #64796a; font-size: 11px; font-weight: 400; letter-spacing: 1px; border: none; text-align: left; }
+.salon-lobby .rooms-table td { padding: 19px 18px; border-bottom: 1px solid #aab89847; color: #506a59; }
+.salon-lobby .rooms-table tr:hover td { background: #e4eadb8c; }
+.salon-lobby .rooms-table td:first-child { overflow-wrap: anywhere; color: #35584a; font-size: 15px; font-weight: 500; }
+.salon-lobby .rooms-table td:last-child { text-align: right; }
+.salon-lobby .rooms-table .no-rooms { padding: 52px 16px 54px; text-align: center; font-weight: 400; }
+.empty-title { display: block; color: #476450; font-size: 18px; margin-bottom: 12px; }
+.empty-description { font-size: 12px; color: #64796a; line-height: 1.8; }
+.salon-lobby .room-enter { min-width: 90px; min-height: 38px; border: 1px solid #9fa97b99; background: transparent; color: #6f623c; font-size: 13px; border-radius: 3px; cursor: pointer; }
+.salon-lobby .room-enter:hover { background: #efe5c6; border-color: #a78b4c; }
+.salon-lobby .status-waiting, .salon-lobby .status-playing, .salon-lobby .status-finished { color: #576f5e; background: transparent; padding: 0; border: none; font-size: 12px; }
+.salon-lobby .status-waiting::before, .salon-lobby .status-playing::before, .salon-lobby .status-finished::before { content: ""; width: 5px; height: 5px; border-radius: 50%; display: inline-block; margin-right: 7px; background: #668d67; vertical-align: 2px; }
+.salon-lobby .status-playing::before { background: #8c6b32; }
+.salon-lobby .status-finished::before { background: #8c9b82; }
+.my-chips { color: #8b682b; font-variant-numeric: tabular-nums; }
+.salon-room-footer { display: flex; justify-content: space-between; gap: 12px; color: #657b68; padding: 18px 0; font-size: 11px; }
+.salon-bottom { display: flex; justify-content: space-between; gap: 24px; padding: 30px 0; font-size: 11px; color: #6c806b; }
+.player-identity { text-align: right; max-width: 50%; }
+.player-identity summary { cursor: pointer; }
+#player-id-display { display: block; margin-top: 8px; overflow-wrap: anywhere; font-family: monospace; color: #526f59; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.room-dialog { width: min(460px, calc(100% - 32px)); padding: 28px; background: #f6f3e8; color: #35584a; border: 1px solid #a7b39499; border-radius: 10px; box-shadow: 0 24px 90px #65764e38; }
+.room-dialog::backdrop { background: #a5b29499; backdrop-filter: blur(5px); }
+.dialog-heading { display: flex; justify-content: space-between; align-items: center; }
+.dialog-heading button { border: 0; background: transparent; color: #5b735e; min-width: 36px; height: 36px; cursor: pointer; font-size: 28px; }
+.room-dialog p { color: #617660; font-size: 12px; line-height: 1.8; margin: 13px 0 24px; }
+.room-dialog label { display: block; font-size: 13px; margin-bottom: 10px; }
+.room-dialog label span { color: #6c8068; margin-left: 8px; font-size: 11px; }
+.room-dialog input { width: 100%; height: 46px; border: 1px solid #b2bda0; background: #fffdf5; color: #35584a; font-size: 14px; padding: 0 12px; border-radius: 4px; }
+.room-dialog input:focus { border-color: #a68c4b; outline: 2px solid #a68c4b22; }
+.room-dialog .dialog-error { color: #ac5443; margin: 10px 0; min-height: 20px; }
+.room-dialog .salon-create { width: 100%; }
+.salon-lobby button:focus-visible, .salon-lobby summary:focus-visible, .salon-lobby a:focus-visible { outline: 2px solid #8a753e; outline-offset: 4px; }
+@media (max-width: 700px) {
+  .salon-shell { width: calc(100% - 36px); }
+  .salon-topbar { padding: 20px 0; }
+  .salon-brand { font-size: 16px; gap: 10px; }
+  .brand-seal { width: 31px; height: 35px; font-size: 23px; }
+  .salon-local { font-size: 10px; max-width: 110px; line-height: 1.6; text-align: right; }
+  .salon-hero { min-height: 300px; grid-template-columns: 1fr 1fr; }
+  .hero-copy { position: relative; z-index: 5; padding: 34px 0; }
+  .hero-kicker { font-size: 10px; margin-bottom: 16px; }
+  .salon-lobby h1 { font-size: 37px; letter-spacing: 1px; }
+  .hero-description { margin-top: 18px; font-size: 11px; white-space: nowrap; }
+  .hero-tiles { height: 235px; overflow: visible; }
+  .hero-tile { height: 100px; top: 70px; }
+  .tile-one { left: calc(50% - 100px); }
+  .tile-two { left: calc(50% - 55px); }
+  .tile-three { left: calc(50% - 10px); }
+  .tile-ring { width: 165px; height: 165px; }
+  .table-shadow { width: 150px; left: calc(50% - 75px); bottom: 37px; }
+  .salon-lobby h2 { font-size: 21px; }
+  .salon-create { padding: 11px 15px; font-size: 12px; }
+  .room-count { font-size: 10px; }
+  .room-heading-copy { gap: 8px; }
+  .player-name-form { gap: 8px; }
+  .player-name-form input { flex: 1; width: auto; }
+  #player-name-status { flex-basis: 100%; }
+  .salon-lobby .rooms-table thead { display: none; }
+  .salon-lobby .rooms-table tbody { display: block; }
+  .salon-lobby .rooms-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; gap: 8px; padding: 16px 0; border-top: 1px solid #aab89866; }
+  .salon-lobby .rooms-table td { display: block; padding: 0; border: none; }
+  .salon-lobby .rooms-table td:first-child { grid-column: 1; grid-row: 1; font-size: 14px; }
+  .salon-lobby .rooms-table td:nth-child(2) { grid-column: 1; grid-row: 2; font-size: 11px; }
+  .salon-lobby .rooms-table td:nth-child(2)::after { content: " 人入座"; color: #64796a; }
+  .salon-lobby .rooms-table td:nth-child(3) { grid-column: 1; grid-row: 2; margin-left: 78px; }
+  .salon-lobby .rooms-table td:nth-child(4) { grid-column: 1; grid-row: 3; font-size: 11px; }
+  .salon-lobby .rooms-table td:nth-child(4)::before { content: "我的筹码  "; color: #64796a; }
+  .salon-lobby .rooms-table td:last-child { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
+  .salon-lobby .rooms-table .no-rooms { grid-column: 1 / -1 !important; padding: 27px 8px 30px; text-align: center; }
+  .salon-lobby .rooms-table .no-rooms::before, .salon-lobby .rooms-table .no-rooms::after { content: none; }
+  .salon-room-footer { font-size: 10px; flex-wrap: wrap; line-height: 1.6; }
+  .salon-bottom { padding: 24px 0; font-size: 10px; }
+}
+@media (prefers-reduced-motion: reduce) { .salon-create { transition: none; } }
+
+.salon-lobby .room-dialog input::placeholder { color: #7a8d75; }
+.salon-lobby .rooms-table .room-actions { position: relative; padding-right: 48px; }
+.salon-lobby .room-delete { position: absolute; right: 4px; top: 2px; width: 32px; height: 32px; padding: 0; border: 0; background: transparent; color: #91765d; font-size: 25px; cursor: pointer; }
+.salon-lobby .room-delete:hover { color: #b84537; background: #b8453712; border-radius: 6px; }
+.salon-lobby .room-delete:disabled { opacity: .3; cursor: not-allowed; }

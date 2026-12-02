@@ -237,6 +237,7 @@ class TestWebSocketTwoPlayers:
         room_id = client.post("/api/rooms").json()["id"]
         client.post(f"/api/rooms/{room_id}/join", json={"player_id": p1})
         client.post(f"/api/rooms/{room_id}/join", json={"player_id": p2})
+        client.patch(f"/api/rooms/{room_id}/ready", json={"player_id":p2,"ready":True})
         client.post(f"/api/rooms/{room_id}/start")
 
         # Test p1's view
@@ -285,7 +286,7 @@ class TestRestartGame:
 
         with client.websocket_connect(f"/ws/{room_id}/{pid}") as ws:
             self._drain_until(ws, "game_state")
-            ws.send_json({"type": "restart_game"})
+            ws.send_json({"type": "restart_game", "round_number": room.round_number})
             msg = self._drain_until(ws, "game_state")
 
         assert msg["state"]["phase"] in ("drawing", "discarding", "claiming")
@@ -318,7 +319,7 @@ class TestRestartGame:
 
         with client.websocket_connect(f"/ws/{room_id}/{pid}") as ws:
             self._drain_until(ws, "game_state")
-            ws.send_json({"type": "restart_game"})
+            ws.send_json({"type": "restart_game", "round_number": room.round_number})
             msg = self._drain_until(ws, "game_state")
 
         players = msg["state"]["players"]
@@ -387,12 +388,10 @@ class TestRejoinEndedRoom:
         assert "next_dealer_idx" in game_over
         assert "han_breakdown" in game_over
 
-    def test_restart_from_rejoin_replaces_offline_players_with_ai(self, client):
+    def test_restart_from_rejoin_waits_for_offline_players_to_confirm(self, client):
         """
-        When two humans are in a room but only one rejoins and triggers
-        restart_game, the absent human's seat is taken over by AI so the
-        game does not stall waiting for them.  When the absent player
-        reconnects later, the existing logic restores them to human control.
+        One rejoining human cannot consent for the other. The ended hand and
+        ready vote survive until the second human reconnects and confirms.
         """
         import sys, os
         sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../backend'))
@@ -401,6 +400,7 @@ class TestRejoinEndedRoom:
         room_id = client.post("/api/rooms").json()["id"]
         client.post(f"/api/rooms/{room_id}/join", json={"player_id": "online_player"})
         client.post(f"/api/rooms/{room_id}/join", json={"player_id": "offline_player"})
+        client.patch(f"/api/rooms/{room_id}/ready", json={"player_id":"offline_player","ready":True})
         client.post(f"/api/rooms/{room_id}/start")
 
         room = room_manager.get_room(room_id)
@@ -408,37 +408,23 @@ class TestRejoinEndedRoom:
         room.game_state.winner = "online_player"
         room.status = "ended"
 
-        # Only "online_player" connects; "offline_player" does not.
-        # Assertions about is_ai must be made INSIDE the with-block: once the
-        # connection closes, the finally block marks the now-disconnected
-        # online_player as AI again (which is correct expected behaviour).
+        ended = room.game_state
         with client.websocket_connect(f"/ws/{room_id}/online_player") as ws:
             self._drain_until(ws, "game_state")
             self._drain_until(ws, "game_over")   # reconnect modal
-            ws.send_json({"type": "restart_game"})
+            ws.send_json({"type": "restart_game", "round_number": room.round_number})
             msg = self._drain_until(ws, "game_state")
-
-            gs = room.game_state
-            # offline_player's seat must have been marked AI-controlled
-            offline_seat = next(
-                (i for i, p in enumerate(gs.players) if p.id == "offline_player"), None
-            )
-            assert offline_seat is not None, "offline_player should still have a seat"
-            assert gs.players[offline_seat].is_ai, (
-                "offline_player's seat should be AI-controlled after restart without them"
-            )
-
-            # online_player is still connected — must remain human
-            online_seat = next(
-                (i for i, p in enumerate(gs.players) if p.id == "online_player"), None
-            )
-            assert online_seat is not None
-            assert not gs.players[online_seat].is_ai, (
-                "online_player is connected and should remain human-controlled"
-            )
-
-        # Game should be in an active phase
-        assert msg["state"]["phase"] in ("drawing", "discarding", "claiming")
+            assert msg['state']['phase'] == 'ended' and room.game_state is ended
+            assert msg['state']['next_round_ready_ids'] == ['online_player']
+            with client.websocket_connect(f"/ws/{room_id}/offline_player") as friend:
+                restored = self._drain_until(friend, 'game_state')['state']
+                assert restored['next_round_ready_ids'] == ['online_player']
+                self._drain_until(friend, 'game_over')
+                friend.send_json({'type':'restart_game','round_number':room.round_number})
+                started = self._drain_until(friend, 'game_state')['state']
+                assert started['phase'] != 'ended'
+                assert started['round_number'] == 2
+                assert started['next_round_ready_ids'] == []
 
     def test_cumulative_scores_included_in_reconnect_game_state(self, client):
         """

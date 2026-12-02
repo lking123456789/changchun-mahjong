@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>对局成绩 · 长春麻将</title>
+  <link rel="stylesheet" href="css/results-theme.css?v=breakdown2" />
+</head>
+<body class="results-page">
+  <main class="results-shell">
+    <header class="results-topbar">
+      <a class="results-brand" href="index.html"><span class="results-seal" aria-hidden="true">雀</span>长春麻将</a>
+      <a class="quiet-link" href="index.html">返回大厅</a>
+    </header>
+
+    <div id="results-message" class="results-message" role="status" aria-live="polite">正在读取对局成绩…</div>
+
+    <div id="results-content" hidden>
+      <section class="results-heading" aria-labelledby="results-title">
+        <div>
+          <p class="results-room" id="results-room"></p>
+          <h1 id="results-title">对局成绩</h1>
+          <p class="results-progress" id="results-progress"></p>
+        </div>
+        <div class="personal-result" id="personal-result" hidden>
+          <span id="personal-label">本场净得分</span>
+          <strong id="personal-net"></strong>
+          <span id="personal-detail"></span>
+        </div>
+      </section>
+
+      <section class="results-ranking" aria-labelledby="ranking-title">
+        <div class="section-heading">
+          <h2 id="ranking-title">四家输赢</h2>
+          <span>自摸含摸宝、通宝 · 附加分已计入</span>
+        </div>
+        <div class="ranking-header" aria-hidden="true"><span>名次</span><span>玩家</span><span>净输赢</span><span>累计分数</span><span>胡牌</span><span>自摸</span><span>点炮</span></div>
+        <ol id="ranking-list" class="ranking-list" aria-label="按累计分数排名"></ol>
+      </section>
+
+      <section class="results-history" aria-labelledby="history-title">
+        <div class="section-heading">
+          <h2 id="history-title">每局明细</h2>
+          <span id="hand-count"></span>
+        </div>
+        <div id="hand-history"></div>
+      </section>
+
+      <footer class="results-actions">
+        <button id="results-rematch" class="results-button primary" type="button" hidden>回到房间</button>
+        <a id="results-return-room" class="results-button primary" href="room.html">返回房间</a>
+        <a class="results-button" href="index.html">返回大厅</a>
+        <button id="results-refresh" class="quiet-button" type="button">刷新成绩</button>
+      </footer>
+    </div>
+
+    <section id="results-empty" class="results-empty" hidden>
+      <h1>还没有已结算的牌局</h1>
+      <p>完成一局后，这里会显示四家的输赢和每局明细。</p>
+      <a id="empty-return-room" class="results-button primary" href="room.html">返回房间</a>
+    </section>
+  </main>
+  <script src="js/results.js?v=breakdown2"></script>
+</body>
+</html>

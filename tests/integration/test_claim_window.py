@@ -1196,6 +1196,7 @@ class TestHumanWinForcesClaimWindowClose:
         room_id = client.post("/api/rooms").json()["id"]
         client.post(f"/api/rooms/{room_id}/join", json={"player_id": "winner"})
         client.post(f"/api/rooms/{room_id}/join", json={"player_id": "punger"})
+        client.patch(f"/api/rooms/{room_id}/ready", json={"player_id":"punger","ready":True})
         client.post(f"/api/rooms/{room_id}/start")
 
         room = room_manager.get_room(room_id)

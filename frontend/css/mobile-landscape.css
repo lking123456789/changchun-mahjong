@@ -1,0 +1,183 @@
+/* Phone play uses the horizontal table composition and larger touch controls. */
+#btn-fullscreen { display:none; }
+#landscape-hint { display:none; }
+#mobile-view-status:empty { display:none; }
+#mobile-view-status { position:fixed; z-index:1700; left:50%; top:max(10px,env(safe-area-inset-top)); transform:translateX(-50%); width:max-content; max-width:85vw; padding:9px 14px; border:1px solid #d4b681; border-radius:6px; background:#14314ded; color:#f2e7d1; font:12px/1.5 'Microsoft YaHei',sans-serif; pointer-events:none; }
+@media (pointer:coarse) and (max-width:1400px) {
+  #btn-fullscreen { display:grid; place-items:center; min-width:44px; min-height:38px; padding:5px 8px; border:1px solid #8498ae; border-radius:6px; background:#24496c; color:#e1e9ea; font:11px 'Microsoft YaHei',sans-serif; }
+}
+@media (pointer:coarse) and (orientation:portrait) and (max-width:1100px) {
+  #landscape-hint:not([hidden]) { position:fixed; display:flex; align-items:center; flex-wrap:wrap; gap:9px; top:39%; left:8%; width:84%; padding:15px 14px; z-index:1450; border:1px solid #d5b986; border-radius:9px; box-shadow:0 9px 25px #142d4b55; background:#193b58ed; color:#eee5cf; font-size:12px; line-height:1.6; }
+  #landscape-hint-text { flex:1; min-width:120px; }
+  #landscape-hint button { min-height:40px; padding:5px 12px; border:1px solid #e1c48a; border-radius:4px; background:#e6c78a; color:#3d4852; }
+  #landscape-hint #btn-dismiss-landscape { min-width:36px; margin-left:auto; background:transparent; color:#d7e2e6; border-color:#6e8898; font-size:20px; }
+  .rotate-phone { width:26px; height:40px; border:2px solid #ddca96; border-radius:5px; transform:rotate(-90deg); margin:0 8px; position:relative; }
+  .rotate-phone::after { content:''; position:absolute; width:6px; height:2px; bottom:3px; left:8px; background:#ddca96; }
+}
+@media (max-width:1100px) and (max-height:600px) and (orientation:landscape) {
+  :root {
+    --safe-left:max(8px,env(safe-area-inset-left));
+    --safe-right:max(8px,env(safe-area-inset-right));
+    --hand-w:clamp(32px,5vw,46px);
+    --hand-h:calc(var(--hand-w)*1.45);
+    --hub:clamp(82px,27dvh,118px);
+    --river-w:clamp(14px,4.6dvh,21px);
+    --river-h:calc(var(--river-w)*1.24);
+    --meld-w:clamp(16px,2.4vw,22px);
+    --meld-h:calc(var(--meld-w)*1.35);
+  }
+  body.table-page { min-height:0; height:100dvh; }
+  #topbar { top:max(7px,env(safe-area-inset-top)); right:var(--safe-right); gap:6px; }
+  #topbar h1,#room-info { display:none; }
+  #topbar #btn-speech { min-width:36px; min-height:36px; }
+  #topbar .back-link { min-width:48px; min-height:36px; font-size:10px; }
+  #btn-fullscreen { min-width:44px; min-height:36px; }
+  #treasure-panel { top:max(7px,env(safe-area-inset-top)); left:var(--safe-left); width:clamp(120px,17vw,165px); min-width:0; padding:7px 8px; gap:5px; }
+  #treasure-panel .treasure-group { font-size:10px; gap:6px; }
+  #treasure-panel .tile { width:20px; min-width:20px; height:28px; }
+  #expired-treasures { max-width:90px; }
+  .board-wrapper::before { clip-path:polygon(20% 1%,80% 1%,99.6% 97%,98.8% 100%,1.2% 100%,.4% 97%); }
+  .board-wrapper::after { clip-path:polygon(22% 4%,78% 4%,96.5% 96%,3.5% 96%); }
+  #area-center { top:38%; }
+  #wall-count { font-size:21px; }
+  .table-round { font-size:12px; }
+  .wall-info small { font-size:10px; }
+  #center-phase { font-size:9px!important; }
+  .compass-score { font-size:13px; }
+  .compass-wind { font-size:17px; min-width:21px; min-height:20px; }
+  .discard-pile { max-height:calc(var(--river-h)*4); }
+  .river-seat[data-seat="top"] .discard-pile { max-height:calc(var(--river-h)*3); }
+  .player-area { width:74px; }
+  #area-top { top:6%; left:70%; }
+  #area-left { left:calc(var(--safe-left) + 1%); top:30%; }
+  #area-right { right:calc(var(--safe-right) + 1%); top:30%; }
+  .seat-avatar { width:37px; height:41px; font-size:23px; border-width:2px; }
+  .player-label .player-name { max-width:74px; font-size:10px; padding:2px 4px; }
+  .player-label .side-score { display:none; }
+  .ready-badge,.dealer-badge { font-size:10px; }
+  #area-bottom .self-avatar { left:22%; bottom:28%; }
+  #my-hand-label { left:14%; bottom:23%; font-size:10px; }
+  #my-player-score { display:none; }
+  .self-tile-row { bottom:max(4%,env(safe-area-inset-bottom)); height:var(--hand-h); }
+  #my-hand { left:max(7%,var(--safe-left)); max-width:calc(90% - var(--safe-right)); gap:1px; }
+  #my-hand.has-drawn-tile > .tile:last-child { margin-left:8px; }
+  #my-hand .tile:hover { transform:none; }
+  #my-hand .tile.selected { transform:translateY(-9px); }
+  #my-melds { --meld-w:clamp(20px,3vw,27px); --meld-h:calc(var(--meld-w)*1.35); right:max(5%,var(--safe-right)); bottom:2px; gap:7px; }
+  .egg-label { font-size:9px; bottom:calc(100% + 3px); }
+  #action-bar { right:max(12%,var(--safe-right)); bottom:calc(4% + var(--hand-h) + 16px); gap:7px; max-width:76%; }
+  #action-bar .btn { min-width:62px; min-height:42px; padding:7px 14px; font-size:15px; border-width:1px; }
+  #changchun-notice { right:max(12%,var(--safe-right)); bottom:calc(4% + var(--hand-h) + 65px); font-size:10px; max-width:60%; }
+  #egg-supplement-choices { right:max(12%,var(--safe-right)); bottom:calc(4% + var(--hand-h) + 65px); }
+  #status-bar:not(.error) { display:none; }
+  #status-bar.error { position:fixed; top:12%; left:30%; bottom:auto; max-width:55%; font-size:11px; z-index:1600; }
+  .conn-status { right:var(--safe-right); bottom:max(4px,env(safe-area-inset-bottom)); font-size:9px; }
+  #claim-overlay .claim-box { right:max(12%,var(--safe-right)); bottom:calc(4% + var(--hand-h) + 16px); max-width:76vw; gap:8px; }
+  #claim-actions-btns { gap:5px; }
+  #claim-overlay .claim-action { min-width:54px; width:clamp(56px,8.5vw,84px); height:49px; font-size:29px; padding:7px 12px; }
+  #claim-overlay .claim-skip { font-size:23px; }
+  #claim-countdown { font-size:39px; }
+  #claim-countdown-bar .claim-countdown-label { font-size:13px; }
+  #claim-options { max-width:min(75vw,550px); bottom:calc(100% + 8px); padding:8px; gap:7px; }
+  #claim-options .claim-combination { min-height:44px; padding:5px; }
+  #claim-options .tile { width:25px; height:34px; }
+  #claim-options .claim-back { min-height:40px; font-size:12px; }
+  #claim-overlay:not([data-claim-type="normal"]) #claim-options { bottom:calc(100% + 45px); }
+  .egg-picker-panel { right:max(12%,var(--safe-right)); bottom:calc(4% + var(--hand-h) + 9px); width:min(76vw,820px); max-height:calc(100dvh - var(--hand-h) - 40px); overflow:auto; }
+  .egg-picker-panel h3 { font-size:12px; }
+  .egg-picker-panel p { font-size:10px; }
+  .egg-group-buttons { gap:9px; margin:3px 0; }
+  .egg-group-buttons button { width:64px; height:43px; font-size:28px; }
+  .egg-picker-panel .egg-hand { padding:7px 3px; }
+  .egg-picker-panel .egg-card { min-width:35px; min-height:47px; margin:0 2px; }
+  .egg-picker-panel .egg-card .tile { width:32px; height:45px; }
+  .egg-picker-footer { margin-top:3px; }
+  .egg-picker-footer button { min-height:40px; padding:7px 18px; font-size:12px; }
+  #area-bottom .ready-announcement { bottom:34%; font-size:34px; }
+  #area-left .ready-announcement,#area-right .ready-announcement,#area-top .ready-announcement { font-size:27px; letter-spacing:3px; }
+  .round-result-overlay { padding:max(6px,env(safe-area-inset-top)) var(--safe-right) max(6px,env(safe-area-inset-bottom)) var(--safe-left); }
+  .round-result-dialog { max-height:calc(100dvh - max(12px,env(safe-area-inset-top)) - env(safe-area-inset-bottom)); padding:12px 16px; }
+  .round-result-actions { bottom:-12px; padding:8px 0 0; }
+  .round-result-actions button { min-height:40px; padding:7px 12px; }
+  body.table-page .round-endbar { top:auto; bottom:calc(4% + var(--hand-h) + 10px); left:auto; right:var(--safe-right); transform:none; width:min(76vw,740px); padding:5px 8px; gap:8px; }
+  .round-endbar button { min-height:38px; padding:6px 10px; }
+  .round-endbar-outcome { font-size:11px; }
+  body:has(#round-endbar:not([hidden])) #my-hand-label { visibility:hidden; }
+}
+/* Small browser viewports keep all actions reachable while the URL bar is shown. */
+@media(max-width:740px) and (max-height:420px) and (orientation:landscape) {
+  :root { --hand-w:clamp(30px,5vw,36px); }
+  #treasure-panel { width:120px; }
+  #topbar #btn-speech { display:none; }
+  #area-top { left:67%; }
+  #action-bar,#claim-overlay .claim-box { right:var(--safe-right); }
+  #claim-overlay .claim-action { width:55px; min-width:48px; height:44px; font-size:27px; }
+  #claim-overlay .claim-skip { font-size:21px; }
+  #claim-options { max-width:76vw; }
+  .round-endbar-outcome { max-width:160px; }
+}
+
+@media(max-width:1100px) and (max-height:600px) and (orientation:landscape) {
+  .opponent-strip { --rail-space:68dvh; --face-target:24px; --rail-gap:3px; gap:7px; }
+  #top-strip { --rail-space:min(calc(100vw - 398px),calc(83vw - 270px)); }
+  #top-melds,#left-melds,#right-melds { --meld-w:var(--public-face-w); --meld-h:calc(var(--meld-w)*1.4); }
+  .opp-melds .egg-label { font-size:10px; }
+  #my-melds { --meld-w:var(--self-face-w); --meld-h:calc(var(--meld-w)*1.4); }
+  body:has(#round-endbar:not([hidden])) #area-bottom .self-avatar { bottom:40%; }
+  /* The compact review bar already names the local win/discard role. */
+  body:has(#round-endbar:not([hidden])) #area-bottom.round-winner::after,
+  body:has(#round-endbar:not([hidden])) #area-bottom.round-discarder::after { display:none; }
+}
+#landscape-hint[hidden] { display:none!important; }
+@media(max-width:1100px) and (max-height:600px) and (orientation:landscape) {
+  #area-top { left:auto; right:calc(var(--safe-right) + 170px); }
+  #top-strip { right:calc(var(--safe-right) + 250px); }
+}
+@media(max-width:1100px) and (max-height:600px) and (orientation:landscape) {
+  .egg-picker-panel .egg-hand { justify-content:flex-start; }
+}
+@media(max-width:1100px) and (max-height:600px) and (orientation:landscape) {
+  #left-melds,#right-melds { --meld-w:var(--public-face-w); --meld-h:calc(var(--meld-w)*1.4); }
+  #action-bar,#claim-overlay .claim-box,#changchun-notice,#egg-supplement-choices { right:max(18%,var(--safe-right)); }
+  #claim-overlay .claim-box { flex-wrap:nowrap; }
+  #claim-actions-btns { width:auto; flex:0 0 auto; }
+  #claim-countdown-bar { flex:0 0 auto; }
+  .egg-picker-panel h3 { display:none; }
+  .egg-picker-panel > p:first-of-type { margin:0 4px 2px; }
+}
+@media(max-width:1100px) and (max-height:350px) and (orientation:landscape) {
+  :root { --hand-w:clamp(32px,4.7vw,42px); --hand-h:calc(var(--hand-w)*1.35); --hub:78px; --river-w:13.5px; }
+  #area-center { top:34%; }
+  #action-bar,#claim-overlay .claim-box { bottom:calc(4% + var(--hand-h) + 14px); }
+  .egg-picker-panel { max-height:calc(100dvh - var(--hand-h) - 65px); }
+  .egg-picker-panel > p:first-of-type { display:none; }
+}
+@media(max-width:1100px) and (max-height:350px) and (orientation:landscape) {
+  .table-round { font-size:10px; line-height:1.1; }
+  #wall-count { font-size:18px; line-height:1; }
+  .wall-info small { font-size:8px; }
+  #center-phase { font-size:7px!important; line-height:1; }
+  .compass-score { font-size:11px; }
+}
+@media(max-width:1100px) and (max-height:600px) and (orientation:landscape) {
+  #action-bar,#claim-overlay .claim-box,#changchun-notice,#egg-supplement-choices { right:max(21%,var(--safe-right)); }
+}
+@media(max-width:1100px) and (max-height:350px) and (orientation:landscape) {
+  #center-phase { display:none; }
+  .compass-score { font-size:10px; }
+}
+@media(max-width:1100px) and (max-height:600px) and (orientation:landscape) {
+  #action-bar .table-action,#claim-overlay .table-action { width:70px; min-width:0; height:48px; min-height:0; padding:2px 9px 0; font-size:31px; border:0; }
+  #action-bar .action-word { font-size:23px; }
+  #action-bar .action-utility { width:auto; min-width:83px; padding-inline:13px; font-size:18px; }
+  #action-bar .action-skip,#claim-overlay .action-skip { font-size:25px; width:61px; }
+  #action-bar,#claim-actions-btns { gap:6px; }
+  #claim-overlay .claim-box { gap:8px; }
+}
+@media(max-width:740px) and (max-height:420px) and (orientation:landscape) {
+  #action-bar .table-action,#claim-overlay .table-action { width:60px; height:45px; font-size:29px; padding-inline:7px; }
+  #action-bar .action-word { font-size:21px; }
+  #action-bar .action-utility { width:auto; min-width:76px; padding-inline:11px; font-size:16px; }
+  #action-bar .action-skip,#claim-overlay .action-skip { width:51px; font-size:24px; }
+  #action-bar,#claim-actions-btns { gap:5px; }
+}

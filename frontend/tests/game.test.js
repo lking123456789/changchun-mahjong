@@ -224,18 +224,18 @@ describe('formatPhase', () => {
   })
 
   it('maps known phases', () => {
-    expect(formatPhase('waiting')).toBe('Waiting')
-    expect(formatPhase('dealing')).toBe('Dealing')
-    expect(formatPhase('drawing')).toBe('Drawing')
-    expect(formatPhase('discarding')).toBe('Discarding')
-    expect(formatPhase('claiming')).toBe('Claiming')
-    expect(formatPhase('finished')).toBe('Finished')
-    expect(formatPhase('lobby')).toBe('Lobby')
+    expect(formatPhase('waiting')).toBe('等待开局')
+    expect(formatPhase('dealing')).toBe('发牌中')
+    expect(formatPhase('drawing')).toBe('摸牌中')
+    expect(formatPhase('discarding')).toBe('等待出牌')
+    expect(formatPhase('claiming')).toBe('响应中')
+    expect(formatPhase('finished')).toBe('已结束')
+    expect(formatPhase('lobby')).toBe('大厅')
   })
 
   it('handles mixed case input', () => {
-    expect(formatPhase('DRAWING')).toBe('Drawing')
-    expect(formatPhase('Claiming')).toBe('Claiming')
+    expect(formatPhase('DRAWING')).toBe('摸牌中')
+    expect(formatPhase('Claiming')).toBe('响应中')
   })
 
   it('returns raw string for unknown phase', () => {

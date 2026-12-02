@@ -1,0 +1,161 @@
+/* Compact, single-screen hand result. Rules and payment arithmetic stay in JS. */
+.round-result-overlay { position:fixed; inset:0; z-index:2100; display:flex; align-items:center; justify-content:center; padding:12px; background:#0c233bbd; backdrop-filter:blur(3px); }
+.round-result-overlay[hidden],.round-endbar[hidden] { display:none!important; }
+.round-result-dialog { --u:1px; --tile-limit:40px; width:min(100%,1120px); max-height:calc(100dvh - 24px); overflow:visible; padding:18px 24px; color:#e7edf0; background:linear-gradient(135deg,#254b6c,#152e48); border:2px solid #c8a975; border-radius:10px; box-shadow:0 18px 65px #06182d88; font-family:'Microsoft YaHei','PingFang SC',sans-serif; }
+.round-result-header { display:flex; justify-content:space-between; align-items:center; gap:16px; padding-bottom:10px; border-bottom:1px solid #d1ba8550; }
+.round-heading-text { flex:1; min-width:0; }
+.round-headline { display:flex; align-items:center; gap:12px; min-width:0; }
+.round-headline h2 { flex:0 1 auto; min-width:0; }
+.round-headline:has(.round-treasures:not([hidden])) h2 { max-width:70%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.round-progress { color:#a9c0ce; font-size:11px; line-height:1.3; margin:0 0 4px; }
+.round-result-dialog h2 { margin:0; color:#f4dca5; font-family:'Noto Serif SC','STKaiti',serif; font-size:23px; line-height:1.3; }
+.round-complete { color:#c2d7e0; font-size:11px; margin:2px 0 0; }
+.round-gain { display:flex; flex-direction:column; align-items:flex-end; flex-shrink:0; }
+.round-gain strong { font-size:38px; font-family:'Bahnschrift','Arial',sans-serif; color:#f6d995; line-height:1; }
+.round-gain span { color:#a9c0ce; font-size:10px; line-height:1.3; }
+.round-hand-section { padding:8px 0; }
+.round-hand-line { container-type:inline-size; width:100%; max-width:100%; }
+.round-tile-strip { --result-tile-w:min(var(--tile-limit),calc((min(95vw,1120px) - 80px)/var(--tile-units))); --meld-w:calc(var(--result-tile-w)*.82); --meld-h:calc(var(--meld-w)*1.4); display:flex; width:max-content; flex-wrap:nowrap; align-items:flex-end; gap:calc(var(--result-tile-w)*.3); padding:calc(var(--result-tile-w)*.7) 1px 6px; }
+@supports(width:1cqw) { .round-tile-strip { --result-tile-w:min(var(--tile-limit),calc((100cqw - 2px)/var(--tile-units))); } }
+.round-hand { display:flex; flex:none; flex-wrap:nowrap; align-items:flex-end; gap:calc(var(--result-tile-w)*.03); margin:0; padding:0; overflow:visible; }
+.round-result-dialog .round-hand .tile,.round-result-dialog .round-finishing .tile { width:var(--result-tile-w)!important; height:calc(var(--result-tile-w)*1.4)!important; flex-shrink:0; margin:0; transform:none; }
+.round-result-dialog .tile-img { width:100%!important; height:100%!important; }
+.round-finishing { position:relative; display:flex; flex:none; align-items:flex-end; margin-left:calc(var(--result-tile-w)*.15); padding:0; }
+.round-tile-label { position:absolute; left:50%; bottom:calc(100% + 4px); transform:translateX(-50%); color:#ead18f; font-size:10px; line-height:1; white-space:nowrap; }
+.round-winning-tile { outline:2px solid #e7bd64; filter:drop-shadow(0 0 4px #e8cb7844); }
+.round-fixed { display:flex; flex:none; align-items:flex-end; flex-wrap:nowrap; gap:calc(var(--result-tile-w)*.2); padding:0; min-height:0; margin:0; border:0; overflow:visible; }
+.round-result-dialog .round-fixed .tile { width:var(--meld-w)!important; height:var(--meld-h)!important; }
+.round-fixed .egg-label { color:#efdab0; background:#10283e; font-size:9px; line-height:1.2; bottom:calc(100% + 4px); }
+/* Settlement is an inventory: expose every physical egg/supplement face. */
+.round-fixed .egg-meld { display:inline-flex;flex-wrap:nowrap;gap:0;max-width:none; }
+.round-fixed .egg-meld > .meld-slot { transform:none;z-index:auto; }
+.round-fixed .egg-meld > .egg-label { margin-bottom:0; }
+.round-result-dialog .tile { flex-shrink:0; }
+.round-result-dialog .tile-face-fallback { font-size:clamp(9px,calc(var(--result-tile-w,24px)*.48),18px); }
+.round-factors { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:5px; }
+.round-factor { padding:3px 7px; color:#ead6a3; background:#17334c; border:1px solid #8b82634d; border-radius:3px; font-size:11px; line-height:1.3; }
+.round-multiplier { color:#f5db98; font-size:13px; margin-left:auto; white-space:nowrap; }
+.round-treasures[hidden],.round-treasures [hidden] { display:none!important; }
+.round-treasures { container-type:inline-size; flex:1 1 0; min-width:0; margin-left:0; }
+.round-treasure-row { --treasure-tile-w:28px; display:flex; flex-wrap:nowrap; justify-content:flex-start; align-items:center; gap:16px; min-height:39px; }
+@supports(width:1cqw) { .round-treasure-row { --treasure-tile-w:max(2px,min(28px,calc((100cqw - 16px)/var(--treasure-count) - 3px))); } }
+.round-treasure-old,.round-treasure-active,.round-treasure-tiles { display:flex; flex-wrap:nowrap; align-items:center; gap:3px; }
+.round-treasure-old .tile { opacity:.48; filter:grayscale(1); }
+.round-headline .round-treasures { margin-left:12px; }
+.treasure-caption { flex-shrink:0;white-space:nowrap;font-size:12px;color:#d9c99d; }
+.round-treasure-row { gap:12px; }
+.round-result-dialog .round-treasures .tile { width:var(--treasure-tile-w)!important; min-width:0!important; height:calc(var(--treasure-tile-w)*1.4)!important; min-height:0!important; margin:0; transform:none; flex-shrink:0; }
+.round-draw-line { display:flex; gap:12px; align-items:center; }
+.round-payment-notes { padding:3px 0 7px; margin:0; font-size:11px; line-height:1.4; color:#c5d7df; }
+.round-payment-notes p { margin:0; }
+.round-accounting-warning { color:#ffd29c; }
+.round-scores { border-collapse:collapse; width:100%; table-layout:fixed; font-size:13px; }
+.round-scores th { padding:6px 8px; border-bottom:1px solid #7e969e60; text-align:right; color:#a9c0cd; font-weight:400; font-size:10px; white-space:nowrap; }
+.round-scores td { padding:9px 8px; border-bottom:1px solid #8299a32e; color:#e5edf0; text-align:right; font-variant-numeric:tabular-nums; }
+.round-scores th:first-child,.round-scores td:first-child { width:30%; text-align:left; }
+.round-player-identity { display:inline-flex; align-items:center; gap:4px; max-width:100%; vertical-align:middle; }
+.round-player-identity > span:first-child { max-width:11ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.round-player-counts { display:inline-block; margin-left:7px; color:#a7c0cd; font-size:10px; white-space:nowrap; vertical-align:middle; }
+.round-scores .round-self td { background:#4b73893b; }
+.round-scores .round-positive { color:#f0d08b; font-weight:700; }
+.round-scores .round-negative { color:#b4c7dc; }
+.round-row-total { font-weight:700; }
+.round-role { display:inline-block; padding:1px 4px; border-radius:2px; font-size:9px; line-height:1.5; white-space:nowrap; }
+.role-winner { background:#ab8345; color:#fff1cc; }
+.role-discarder { background:#894f4a; color:#ffded4; }
+.role-dealer { background:#d8bb75; color:#233d4c; }
+.round-draw-explanation { margin:14px 0; color:#c7d8df; font-size:13px; }
+.round-result-status { color:#ffd9a5; font-size:11px; margin:5px 0; }
+.round-result-status:empty { display:none; }
+.round-result-actions { position:static; display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:8px; margin-top:10px; padding-top:9px; border-top:1px solid #d1ba8536; background:none; }
+.round-result-dialog button,.round-endbar button { min-height:36px; padding:7px 13px; font:inherit; font-size:12px; border-radius:4px; cursor:pointer; }
+.round-primary { color:#3b3e3e; border:1px solid #f2d9a0; background:linear-gradient(#f2d597,#cba767); font-weight:700; }
+.round-secondary { color:#e0e7e9; border:1px solid #90a3ae; background:#294b66; }
+.round-quiet { color:#b9cbd5; border:1px solid #738b985c; background:transparent; }
+.round-result-dialog button:disabled,.round-endbar button:disabled { opacity:.5; cursor:default; }
+.round-result-dialog button:focus-visible,.round-endbar button:focus-visible { outline:2px solid #f5dba4; outline-offset:3px; }
+.round-waiting { color:#b5cad5; font-size:11px; padding:4px; }
+.round-continue { display:inline-flex; align-items:center; gap:6px; flex-shrink:0; }
+.round-readiness { color:#b5cad5; font-size:11px; white-space:nowrap; }
+.round-continue[hidden],.round-continue [hidden] { display:none!important; }
+.round-endbar { position:fixed; z-index:1300; bottom:10px; left:50%; transform:translateX(-50%); display:flex; align-items:center; justify-content:space-between; gap:18px; width:min(960px,calc(100% - 30px)); padding:9px 14px; color:#eddfbd; background:#142e49f2; border:1px solid #baa16c; border-radius:7px; box-shadow:0 4px 18px #132b4266; }
+.round-endbar-outcome { font-size:13px; }
+.round-endbar-actions { display:flex; align-items:center; gap:7px; }
+body.round-result-visible #action-bar,body.round-result-visible #changchun-notice { visibility:hidden; }
+@media(max-width:600px) and (orientation:portrait) {
+  .round-result-overlay { padding:6px; }
+  .round-result-dialog { --tile-limit:28px; width:100%; max-height:calc(100dvh - 12px); padding:12px 9px; }
+  .round-result-header { gap:7px; padding-bottom:8px; }
+  .round-result-dialog h2 { font-size:16px; }
+  .round-progress { font-size:10px; }
+  .round-gain strong { font-size:28px; }
+  .round-gain span { font-size:9px; }
+  .round-factors { gap:4px; }
+  .round-factor { font-size:9px; padding:2px 4px; }
+  .round-multiplier { font-size:10px; }
+  .round-payment-notes { font-size:10px; }
+  .round-scores { font-size:11px; }
+  .round-scores th { font-size:9px; padding:5px 2px; }
+  .round-scores td { padding:7px 2px; }
+  .round-scores th:first-child,.round-scores td:first-child { width:31%; }
+  .round-player-identity { gap:2px; flex-wrap:wrap; }
+  .round-player-identity > span:first-child { max-width:8ch; }
+  .round-role { font-size:8px; padding:1px 2px; }
+  .round-player-counts { display:block; margin:2px 0 0; font-size:9px; }
+  .round-result-actions { gap:5px; }
+  .round-result-actions button { min-height:36px; padding:6px 8px; font-size:11px; }
+  .round-endbar { bottom:0; width:100%; border-radius:7px 7px 0 0; padding:5px 8px; gap:3px; flex-direction:column; }
+  .round-endbar-outcome { font-size:11px; }
+  .round-endbar-actions { gap:5px; }
+  .round-endbar button { min-height:29px; padding:4px 8px; font-size:11px; }
+}
+@media(max-height:600px) and (orientation:landscape) {
+  body.table-page .round-endbar { left:50%; right:auto; transform:translateX(-50%); width:clamp(350px,55vw,520px); flex-direction:column; gap:4px; padding:5px 8px; }
+  .round-endbar-outcome { width:100%; max-width:none; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .round-endbar-actions { justify-content:center; gap:5px; }
+  .round-result-overlay { padding:8px max(8px,env(safe-area-inset-right)) 8px max(8px,env(safe-area-inset-left)); }
+  .round-result-dialog { --tile-limit:28px; max-height:calc(100dvh - 16px); padding:10px 16px; }
+  .round-result-header { padding-bottom:5px; gap:10px; }
+  .round-progress { font-size:10px; margin-bottom:2px; }
+  .round-result-dialog h2 { font-size:17px; line-height:1.2; }
+  .round-gain strong { font-size:28px; }
+  .round-gain span { font-size:9px; }
+  .round-hand-section { padding:4px 0; }
+  .round-tile-strip { padding-top:calc(var(--result-tile-w)*.55); padding-bottom:4px; }
+  .round-tile-label,.round-fixed .egg-label { font-size:8px; }
+  .round-factors { margin-top:3px; gap:5px; }
+  .round-factor { font-size:10px; padding:2px 5px; }
+  .round-multiplier { font-size:11px; }
+  .round-headline { gap:9px; }
+  .round-treasure-row { min-height:28px; --treasure-tile-w:20px; gap:12px; }
+  @supports(width:1cqw) { .round-treasure-row { --treasure-tile-w:max(2px,min(20px,calc((100cqw - 12px)/var(--treasure-count) - 3px))); } }
+  .round-payment-notes { padding:1px 0 4px; font-size:10px; }
+  .round-scores { font-size:12px; }
+  .round-scores th { padding:3px 6px; font-size:10px; }
+  .round-scores td { padding:5px 6px; }
+  .round-player-counts { font-size:9px; }
+  .round-result-actions { margin-top:5px; padding-top:5px; gap:6px; }
+  .round-result-actions button { min-height:34px; padding:5px 12px; font-size:12px; }
+  .round-endbar button { min-height:30px; padding:5px 10px; }
+}
+@media(max-height:350px) and (orientation:landscape) {
+  .round-result-overlay { padding-top:5px; padding-bottom:5px; }
+  .round-result-dialog { --tile-limit:23px; max-height:calc(100dvh - 10px); padding:6px 12px; }
+  .round-result-header { padding-bottom:4px; }
+  .round-progress { font-size:9px; margin-bottom:1px; }
+  .round-result-dialog h2 { font-size:15px; }
+  .round-gain strong { font-size:25px; }
+  .round-hand-section { padding:3px 0; }
+  .round-factor { font-size:9px; line-height:1.2; }
+  .round-multiplier { font-size:10px; }
+  .round-treasure-row { min-height:25px; --treasure-tile-w:18px; }
+  @supports(width:1cqw) { .round-treasure-row { --treasure-tile-w:max(2px,min(18px,calc((100cqw - 12px)/var(--treasure-count) - 3px))); } }
+  .round-payment-notes { font-size:9px; padding-bottom:2px; }
+  .round-scores { font-size:11px; }
+  .round-scores th { font-size:9px; padding:2px 5px; }
+  .round-scores td { padding:4px 5px; }
+  .round-role { font-size:8px; padding:1px 3px; }
+  .round-player-counts { font-size:9px; margin-left:5px; }
+  .round-result-actions { margin-top:4px; padding-top:4px; }
+  .round-result-actions button { min-height:32px; font-size:11px; padding:4px 10px; }
+}
