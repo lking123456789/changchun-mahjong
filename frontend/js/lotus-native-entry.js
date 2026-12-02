@@ -95,15 +95,7 @@ createApp({setup(){return()=>{
   ]);
 }}}).mount(host);
 let pending=false;
-function refreshFaces(){
-  if(!ready.value)return;
-  const honors={east:1,south:2,west:3,north:4,red:5,green:6,white:7};
-  document.querySelectorAll('#my-hand > .tile').forEach(el=>{
-    const tile=code(el.dataset.tile),file=honors[tile]?`${honors[tile]}z`:tile?.slice(1)+tile?.[0];
-    const img=el.querySelector('.tile-img'),url=`/lotus/themes/llm-anime/v1/tiles/${file}.png`;
-    if(img&&img.getAttribute('src')!==url)img.src=url;
-  });
-}
+function refreshFaces(){ /* Tile factory owns source selection and retries. */ }
 new MutationObserver(()=>{
   if(pending)return;pending=true;
   requestAnimationFrame(()=>{pending=false;refreshFaces();

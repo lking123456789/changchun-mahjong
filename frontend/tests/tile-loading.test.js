@@ -39,4 +39,15 @@ describe('readable tile faces while images load',()=>{
  it('does not insert a face or request an image for a concealed tile',()=>{
   const el=setup().make('RED',{faceDown:true});expect(el.children).toHaveLength(0);expect(el.classList.contains('tile-back')).toBe(true);expect(el.dataset.tile).toBeUndefined();
  });
+ it('retries the alternate asset and restores an image hidden by the first failure',async()=>{
+  const el=setup().make('CHARACTERS_7');const [text,image]=el.children;
+  expect(image.src).toContain('/7m.png');image.onerror();expect(image.src).toContain('CHARACTERS_7.svg');
+  image.decode=async()=>{};await image.onload();
+  expect(image.style.display).toBe('');expect(image.style.visibility).toBe('visible');expect(text.style.display).toBe('none');
+ });
+ it('accepts an already decoded image when decode rejects transiently',async()=>{
+  const el=setup().make('RED');const [text,image]=el.children;
+  image.naturalWidth=128;image.decode=async()=>{throw Error('interrupted decode');};await image.onload();
+  expect(image.style.visibility).toBe('visible');expect(text.style.display).toBe('none');
+ });
 });

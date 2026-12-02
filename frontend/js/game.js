@@ -208,22 +208,33 @@ function setTileFace(el, tileStr) {
   const svgPath = TILE_SVG_MAP[tileStr];
   if (!svgPath) return;
   const img = document.createElement('img');
+  const honors={EAST:1,SOUTH:2,WEST:3,NORTH:4,RED:5,GREEN:6,WHITE:7};
+  const match=/^(BAMBOO|CIRCLES|CHARACTERS)_([1-9])$/.exec(tileStr);
+  const file=honors[tileStr]?`${honors[tileStr]}z`:match?`${match[2]}${{BAMBOO:'s',CIRCLES:'p',CHARACTERS:'m'}[match[1]]}`:null;
+  const png=file?`/lotus/themes/llm-anime/v1/tiles/${file}.png`:null;
+  const sources=png?[png,svgPath,png+'?retry=1']:[svgPath,svgPath+'?retry=1'];
+  let attempt=0;
+  img.decoding='async';img.loading='eager';img.draggable=false;
   img.alt = tileFaceLabel(tileStr);
   img.classList.add('tile-img');
   img.style.visibility = 'hidden';
   img.onload = async () => {
+    const loadedSource=img.src;
     try { if (typeof img.decode === 'function') await img.decode(); }
-    catch { return; } // Keep the text if decoding fails despite an HTTP success.
-    if (el._tileFaceVersion !== version) return;
+    catch { if(el._tileFaceVersion!==version||img.src!==loadedSource)return;if(!img.naturalWidth){img.onerror();return;} }
+    if (el._tileFaceVersion !== version || img.src!==loadedSource) return;
+    img.style.display = '';
     img.style.visibility = 'visible';
     fallback.style.display = 'none';
   };
   img.onerror = () => {
     if (el._tileFaceVersion !== version) return;
     img.style.display = 'none';
+    img.style.visibility = 'hidden';fallback.style.display='';
+    if(++attempt<sources.length)img.src=sources[attempt];
   };
   // Register handlers before assigning src, including when the image is cached.
-  img.src = svgPath;
+  img.src = sources[0];
   el.appendChild(img);
 }
 
