@@ -138,6 +138,20 @@
     tooltip.setAttribute('role', 'tooltip'); document.body.append(tooltip);
     const touch = event => { if (event.pointerType === 'touch') { touchFocusUntil = Date.now() + 800; clear(); return true; } return false; };
     hand.addEventListener('pointerdown', touch);
+    const treasure=document.getElementById('treasure-panel');
+    const treasureTile=target=>{
+      const tile=target?.closest?.('.tile[data-tile]');
+      return tile&&treasure?.contains(tile)&&!tile.classList.contains('tile-back')&&validTile(tile.dataset.tile)?tile:null;
+    };
+    treasure?.addEventListener('pointerover',event=>{
+      if(!['mouse','pen'].includes(event.pointerType)||event.buttons)return;
+      const tile=treasureTile(event.target);if(tile)show('treasure',tile);
+    });
+    treasure?.addEventListener('pointerout',event=>{
+      if(active?.kind==='treasure'&&active.source.contains(event.target)&&!active.source.contains(event.relatedTarget))clear();
+    });
+    treasure?.addEventListener('focusin',event=>{const tile=treasureTile(event.target);if(tile)show('treasure',tile);});
+    treasure?.addEventListener('focusout',()=>{if(active?.kind==='treasure')clear();});
     hand.addEventListener('pointerover', event => {
       if (touch(event) || !['mouse','pen'].includes(event.pointerType) || event.buttons) return;
       const tile = ownTile(event.target); if (tile && !tile.contains(event.relatedTarget)) show('hand', tile);

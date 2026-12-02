@@ -5,18 +5,8 @@
     || ['EAST','SOUTH','WEST','NORTH','RED','GREEN','WHITE'].includes(tile));
   function position() {
     if (!panel || panel.hidden || !avatar) return;
-    const egg = globalThis.LotusBridge?.eggAnchor;
-    if (egg) {
-      const count=Math.max(1,panel.children.length), maxWidth=Math.min(innerWidth*.55,innerWidth-egg.left-12);
-      const width=Math.max(10,Math.min(innerHeight<=600?20:28,(maxWidth-3*(count-1))/count));
-      const hand=document.getElementById('my-hand')?.getBoundingClientRect();
-      const fits=egg.top+4+width*1.4<=innerHeight-8;
-      panel.style.left=`${Math.max(8,fits?egg.left:(hand?.left??egg.left))}px`;
-      panel.style.top=`${fits?egg.top+4:Math.max(8,(hand?.top??innerHeight)-width*1.4-8)}px`;
-      panel.style.setProperty('--listening-tile-w',`${width}px`);
-      return;
-    }
-    const anchor = avatar.getBoundingClientRect();
+    const nameplate=document.querySelector('#lotus-native .player-seat[data-table-seat="0"] .avatar-wrap');
+    const anchor = (nameplate || avatar).getBoundingClientRect();
     const left = Math.max(8, anchor.right + 8);
     const height = innerHeight <= 600 ? 32 : 39;
     const top = Math.max(8, anchor.top + (anchor.height - height) / 2);
