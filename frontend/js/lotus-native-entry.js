@@ -68,6 +68,9 @@ globalThis.LotusBridge={
         left=b.left;
         top=b.top-card.height-12;
       }
+      const phone=innerWidth<=1100 && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+      if(phone && seat===0)top+=8;
+      if(phone && seat===2)left-=16;
       left=Math.max(8,Math.min(innerWidth-card.width-8,left));top=Math.max(8,Math.min(innerHeight-card.height-8,top));
       const position={left:`${Math.round(left)}px`,top:`${Math.round(top)}px`,right:'auto',bottom:'auto',transform:'none'};
       lockedSeatPositions.set(seat,position);Object.assign(el.style,position);

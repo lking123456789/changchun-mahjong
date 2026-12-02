@@ -671,7 +671,7 @@ function rebuildTableTiles() {
     addDiscards(playerIndex)
     // The right melds already occupy the far corner: keep them on-screen.
     tileInstances.setLayout(playerIndex===1 ? {...rail!,offsetX:.7,offsetZ:-.45}
-      : playerIndex===3 ? {...rail!,offsetX:-.82,offsetZ:-1.1} : rail)
+      : playerIndex===3 ? {...rail!,offsetX:-.82,offsetZ:innerWidth<=1100&&window.matchMedia('(hover: none) and (pointer: coarse)').matches?-1.9:-1.1} : rail)
     if(playerIndex===0){
       const player=props.players[0],hand=document.getElementById('my-hand')?.getBoundingClientRect()
       const span=(player?.melds||[]).reduce((n,m)=>n+meldDisplayTiles(m).length*TILE_GAP_OFFSET+.3+TABLE_LAYOUT.groupGap,0)

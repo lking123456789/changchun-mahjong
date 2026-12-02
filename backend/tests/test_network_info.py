@@ -10,6 +10,18 @@ from api import network_info as net
 from api import routes
 
 
+def test_android_manual_ip_requires_local_private_bind(monkeypatch):
+    monkeypatch.setenv('MAHJONG_LAN_IP','192.168.1.50')
+    monkeypatch.setattr(net,'_local_bindable',lambda ip:ip=='192.168.1.50')
+    assert net._discover_interfaces()[0].ip=='192.168.1.50'
+
+
+def test_android_override_rejects_nonlocal_address(monkeypatch):
+    monkeypatch.setenv('MAHJONG_LAN_IP','192.168.1.99')
+    monkeypatch.setattr(net,'_local_bindable',lambda ip:False)
+    assert net._discover_interfaces()==[]
+
+
 def info(addresses=None, **kwargs):
     defaults = dict(server=('0.0.0.0', 8768), scheme='http', host_header='localhost:8768')
     defaults.update(kwargs)

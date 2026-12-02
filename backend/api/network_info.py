@@ -192,6 +192,11 @@ def _posix_interfaces():
 
 
 def _discover_interfaces():
+    # Android may deny interface enumeration even inside PRoot. Accept only a
+    # manually supplied private address that this device can actually bind.
+    supplied = _private_ipv4(os.environ.get('MAHJONG_LAN_IP'))
+    if supplied and _local_bindable(supplied):
+        return [LanAddress(supplied, physical=True, gateway=True, metric=0)]
     found = _windows_interfaces() if sys.platform == 'win32' else _posix_interfaces()
     # Termux and stripped-down Linux may not expose `ip`. Resolving our own host
     # is a fallback only; never resolve an arbitrary incoming Host header.
