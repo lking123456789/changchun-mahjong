@@ -36,6 +36,24 @@ bash scripts/termux-start.sh
 
 ## 使用与停止
 
+### 桌面一键启动
+
+安装与 Termux **同来源**的 Termux:Widget（F-Droid 版搭配 F-Droid，GitHub 版搭配 GitHub）。
+官方说明：https://github.com/termux/termux-widget
+
+在 Termux 中执行一次：
+
+```sh
+cd ~/changchun-mahjong
+git pull --ff-only
+bash scripts/termux-shortcut.sh
+```
+
+长按手机桌面空白处 → 添加小组件 → Termux:Widget，放好后点击里面的“长春麻将”。
+如未出现，点组件刷新按钮。首次启动输入手机 IP，之后会记住；换网络导致旧 IP 无法绑定时再提示输入。
+该按钮会打开 Termux 启动服务器，并在服务就绪后尝试打开浏览器。
+这里只保存 IP 偏好，不保存房间或战绩。
+
 - Termux 保持运行，可切到浏览器。启动期间脚本申请唤醒锁，退出时释放。
 - 在系统的 Termux 电池设置中允许后台运行；不要从最近任务中清掉它。
 - `Ctrl+C` 停止服务。强制关闭 Termux、手机重启或后台被系统终止也会停止服务。
