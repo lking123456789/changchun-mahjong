@@ -122,6 +122,7 @@ async def settle_example(game):
 ])
 async def test_screenshot_hand_actual_dealer_egg_and_closed_hand(listening, expected, mode):
     game = make_example_game(listening)
+    game.players[1].declared_ready = listening
     assert game.han_total == 4
     assert {part['name_cn']: part['multiplier'] for part in game.han_breakdown} == {'门前清': 2, '单吊': 2}
     room, fixture = await settle_example(game)

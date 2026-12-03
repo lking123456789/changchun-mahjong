@@ -328,10 +328,10 @@ def test_ai_seat_takeover_keeps_earned_egg_payments(table):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('declared,actual_wait,expected', [
-    (False, True, [-2, 5, -2, -1]),
-    (True, False, [0, 5, -5, 0]),
+    (False, True, [0, 5, -5, 0]),
+    (True, False, [-2, 5, -2, -1]),
 ])
-async def test_discard_liability_uses_actual_wait_not_ready_flag(table, declared, actual_wait, expected):
+async def test_discard_liability_uses_explicit_ready_declaration(table, declared, actual_wait, expected):
     gs, room, sockets = table
     gs.phase = 'ended'
     gs.winner = 'b'

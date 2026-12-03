@@ -582,8 +582,8 @@ async def _handle_game_over(room_id: str) -> None:
     ready = None
     if winner_idx is not None and gs.han_total > 0:
         discarder = gs.win_discarder_idx if gs.win_ron else None
-        # Liability depends on the actual legal waiting hand, not the optional ready declaration.
-        ready = bool(gs._waits(discarder)) if discarder is not None else None
+        # Only an explicit ready declaration avoids covering all payers.
+        ready = gs.players[discarder].declared_ready if discarder is not None else None
         deltas = win_payments(winner_idx, gs.dealer_idx, gs.han_total, discarder, ready,
                               win_type=gs.win_type, player_count=len(gs.players))
         for idx, delta in enumerate(deltas):
